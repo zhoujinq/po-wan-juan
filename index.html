@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="破万卷公开演示：Agent 先读一百条，你保留一篇亲读与最终判断。所有示例均为虚构，个人数据只保存在本地。">
-  <meta name="version" content="0.1.0">
-  <title>破万卷 v0.1.0 · Agent 先读，人做判断</title>
+  <meta name="version" content="0.2.3">
+  <title>破万卷 v0.2.3 · Agent 先读，人做判断</title>
   <link rel="icon" href="data:,">
   <style>
     :root {
@@ -316,7 +316,7 @@
             <a class="button" href="#install">创建我的阅读分身</a>
             <a class="button secondary" href="#workflow">看看它怎么读</a>
           </div>
-          <p class="hero-note">公开演示 v0.1.0 · 页面数据均为虚构示例 · 个人数据只保存在你的本地目录</p>
+          <p class="hero-note">公开演示 v0.2.3 · 页面数据均为虚构示例 · 个人数据只保存在你的本地目录</p>
         </div>
 
         <div class="attention-demo" aria-label="破万卷交互示例">
@@ -326,7 +326,7 @@
           </div>
           <div class="demo-tabs" role="tablist" aria-label="阅读流程演示">
             <button class="demo-tab" id="tab-raw" role="tab" aria-selected="true" aria-controls="panel-raw" data-demo="raw">原始投喂</button>
-            <button class="demo-tab" id="tab-daily" role="tab" aria-selected="false" aria-controls="panel-daily" data-demo="daily" tabindex="-1">今日洞察</button>
+            <button class="demo-tab" id="tab-daily" role="tab" aria-selected="false" aria-controls="panel-daily" data-demo="daily" tabindex="-1">今日日摘</button>
             <button class="demo-tab" id="tab-weekly" role="tab" aria-selected="false" aria-controls="panel-weekly" data-demo="weekly" tabindex="-1">本周亲读</button>
           </div>
 
@@ -343,11 +343,10 @@
           </section>
 
           <section class="demo-panel daily-paper" id="panel-daily" role="tabpanel" aria-labelledby="tab-daily" hidden>
-            <div class="demo-meta"><span class="mono">正文 181 字 / 上限 400</span><span class="sample-stamp">虚构演示</span></div>
-            <h3>2026-11-19 · 今日洞察</h3>
-            <p><strong>最值得知道</strong>　真正的瓶颈不是代码生成速度，而是你能否判断什么值得做。今天的内容共同指向“保留人的判断”。</p>
-            <p><strong>与你何干</strong>　这与 90 天目标直接相关。让 Agent 负责去重、查证和关联，你把精力留给会改变决策的原文，而不是继续囤积摘要。</p>
-            <p class="daily-question"><strong>留给你判断</strong>　如果一条内容不能改变你的问题、证据或行动，它为什么还值得占用今晚的注意力？</p>
+            <div class="demo-meta"><span class="mono">正文 ≤400 字 / 上限 400</span><span class="sample-stamp">虚构演示</span></div>
+            <h3>2026-11-19 · 日摘</h3>
+            <p>今天的内容共同指向一件事：真正的瓶颈不是代码生成速度，而是你能否判断什么值得做。让 Agent 负责去重、查证和关联，你把精力留给会改变决策的原文，而不是继续囤积摘要。</p>
+            <p class="daily-question">如果一条内容不能改变你的问题、证据或行动，它为什么还值得占用今晚的注意力？</p>
             <div class="demo-source">来源：记录 20261119-001；完整索引另存于 notes/。</div>
           </section>
 
@@ -400,14 +399,14 @@
       <div class="wrap">
         <div class="section-heading">
           <h2>一晚，如何发生。</h2>
-          <p>你不需要把微信交给 Agent。每晚弹窗后，自己粘贴想保留的记录；它负责把原文、处理过程与结论分别落盘，下一次还能找到依据。</p>
+          <p>每晚把当天的微信聊天导出 zip 交给 Agent，说一句「破万卷：这是今天的聊天记录」。它负责去重、轻量抽取，把原文、处理过程与结论分别落盘，下一次还能找到依据。</p>
         </div>
         <ol class="flow">
-          <li><time>22:00</time><h3>原生弹窗</h3><p>Windows 提醒出现。点击后复制投喂提示词，不自动读取微信。</p><code>USER / PASTE</code></li>
+          <li><time>22:00</time><h3>原生弹窗</h3><p>Windows 提醒出现。点击后复制一行投喂提示词，不自动读取微信。</p><code>USER / ZIP</code></li>
           <li><time>22:01</time><h3>原样归档</h3><p>文本、链接与附件各就各位；内容哈希阻止重复投喂重复入库。</p><code>inbox/YYYY-MM-DD.md</code></li>
-          <li><time>22:02</time><h3>先广后深</h3><p>先扫描全部，再深读 3—7 条。无法访问就标记，不装作读过。</p><code>notes/YYYY-MM-DD.md</code></li>
-          <li><time>22:05</time><h3>反证复核</h3><p>寻找最强反例与另一种解释；没有新证据就不空转。</p><code>CHECK / REVISE</code></li>
-          <li><time>22:08</time><h3>400 字交付</h3><p>只留下新信息、与你的关系，以及一个必须由你回答的问题。</p><code>daily/YYYY-MM-DD.md</code></li>
+          <li><time>22:02</time><h3>先去重</h3><p>批内与跨天重复一律跳过，只保留首次来源；清单可核验。</p><code>state/item-log.jsonl</code></li>
+          <li><time>22:05</time><h3>并行轻量抽取</h3><p>按载体分给 5–10 个子 Agent，每条只抽正文/字幕/识图；读不到就标记，不装作读过。</p><code>memory/extracts/</code></li>
+          <li><time>22:08</time><h3>400 字交付</h3><p>合并一步写出今天最值得知道的几件事，短而清楚；校验通过即交付并结束。</p><code>daily/YYYY-MM-DD.md</code></li>
         </ol>
       </div>
     </section>
@@ -440,7 +439,7 @@
           </section>
           <section class="file-view" id="file-preferences" role="tabpanel" aria-labelledby="file-tab-preferences" hidden>
             <span class="file-path">profile/preferences.md · 示例</span><h3>偏好是一条可验证的规则。</h3>
-            <div class="evidence-entry"><strong>先说“与我何干”，再列背景。</strong><span>范围：每日洞察与每周推荐 / 关联评测：ev-003、ev-007、ev-011</span></div>
+            <div class="evidence-entry"><strong>先说结论，再列背景。</strong><span>范围：每日日摘与每周推荐 / 关联评测：ev-003、ev-007、ev-011</span></div>
             <div class="evidence-entry"><strong>不要用“颠覆、必看、认知升级”制造紧迫感。</strong><span>来源：用户明确纠正 / 状态：active</span></div>
             <span class="confirm-line">差异确认后才更新</span>
           </section>
@@ -514,14 +513,14 @@
           <div class="section-heading" style="display:block;margin-bottom:24px"><h2>从一次蒸馏开始。</h2></div>
           <ol class="install-steps">
             <li><div><h3>装入 Skill</h3><p>从 <a href="https://github.com/zhoujinq/po-wan-juan" target="_blank" rel="noopener">GitHub 仓库</a>下载完整的 po-wan-juan 文件夹，放入 Agent 的用户技能目录，保持 scripts/ 与 references/ 同级。</p></div></li>
-            <li><div><h3>完成两轮访谈</h3><p>先确认目标与现实约束，再用代表作和好坏答案校准；不必一次写完美自我介绍。</p></div></li>
+            <li><div><h3>选定存放目录并启动</h3><p>在对话里指定一次本地存放目录（Agent 记住即可），再说「启动每天破万卷」；不必先写自我介绍。</p></div></li>
             <li><div><h3>确认提醒，今晚开始</h3><p>Windows 默认每天 22:00 弹窗；每周日 22:15 生成周总结。任务只在真实创建成功后算数。</p></div></li>
           </ol>
         </div>
         <div class="prompt-box">
           <h3>把这句话交给你的 Agent</h3>
-          <p class="prompt-text" id="onboarding-prompt">使用破万卷，开始蒸馏我。请先分两轮询问我的 90 天目标、长期主题、现实瓶颈、代表性文字和好坏反馈，再引导我确认本地数据目录、每天 22:00 的 Windows 提醒与每周日 22:15 的周总结。不要在我确认前修改长期偏好或创建系统任务。</p>
-          <button class="button copy-button" type="button" data-copy-target="onboarding-prompt">复制首次蒸馏指令</button>
+          <p class="prompt-text" id="onboarding-prompt">启动每天破万卷。请先让我选定一个本地存放目录（你记住即可，不要写死默认路径），再确认时区与每天 22:00 的提醒、每周日 22:15 的周总结。之后我每天只说一句「破万卷：这是今天的聊天记录」并附上当天的 zip，你负责去重、轻量抽取、落盘，并给我不超过 400 字的日摘。不要在我确认前修改长期偏好或创建系统任务。</p>
+          <button class="button copy-button" type="button" data-copy-target="onboarding-prompt">复制启动指令</button>
           <a class="button secondary" href="https://github.com/zhoujinq/po-wan-juan/tree/main/po-wan-juan" target="_blank" rel="noopener">查看 Skill 文件</a>
           <p class="install-warning"> Skill 不自动读取微信；文章与视频能否深读取决于宿主可用的浏览和解析能力。电脑关机时 22:00 无法弹窗，Windows 会在条件允许时补跑。其他系统可使用宿主已有的定时能力。</p>
           <p class="install-warning">每日脚本只依赖 Python 标准库；没有 Python 也能按模板手工维护。提醒脚本支持预览与卸载，卸载不会删除个人数据。</p>
@@ -532,7 +531,7 @@
     <section class="closing">
       <div class="wrap">
         <blockquote>让机器把世界读薄，<br>让你把一篇读厚。</blockquote>
-        <div class="closing-footer"><span>破万卷 · 公开演示 v0.1.0 · <a href="https://github.com/zhoujinq/po-wan-juan" target="_blank" rel="noopener">Skill 源码与文档</a></span><span>灵感来源：<a href="https://jyywiki.cn/GSE/2026/lab1.md" target="_blank" rel="noopener">Lab 1</a> / <a href="https://jyywiki.cn/GSE/2026/lab2.md" target="_blank" rel="noopener">Lab 2</a> / <a href="https://jyywiki.cn/GSE/2026/lab3.md" target="_blank" rel="noopener">Lab 3</a> · 非官方课程作品</span></div>
+        <div class="closing-footer"><span>破万卷 · 公开演示 v0.2.3 · <a href="https://github.com/zhoujinq/po-wan-juan" target="_blank" rel="noopener">Skill 源码与文档</a></span><span>灵感来源：<a href="https://jyywiki.cn/GSE/2026/lab1.md" target="_blank" rel="noopener">Lab 1</a> / <a href="https://jyywiki.cn/GSE/2026/lab2.md" target="_blank" rel="noopener">Lab 2</a> / <a href="https://jyywiki.cn/GSE/2026/lab3.md" target="_blank" rel="noopener">Lab 3</a> · 非官方课程作品</span></div>
       </div>
     </section>
   </main>

@@ -17,5 +17,9 @@ Thumbs.db
 /notes/
 /weekly/
 /memory/
+/archive/
 /state/
 /runtime/
+
+# 构建产物：Skill 安装 zip 由 tools/build_skill_zip.py 生成，不入库
+/dist/

@@ -12,31 +12,17 @@ $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
 
 function Get-FeedPrompt {
-    param(
-        [Parameter(Mandatory = $true)][string]$Root,
-        [Parameter(Mandatory = $true)][string]$Day
-    )
-
-    # 投喂提示词：与“逐条出阅读卡片，再写日摘”的流程保持一致。
+    # 每日投喂提示词：一行话＋当天 zip。存放目录由使用者在对话里选定，内部流水线由 Skill 负责，提示词不写死任何本机路径。
     return @"
-请使用破万卷处理我今天发给你的微信聊天记录：出阅读卡片＋日摘。
-
-1. 先将原始记录原样保存到：$Root\inbox\$Day.md（不改写原文）。
-2. 按条拆分并去重，逐条按载体阅读；读不到的也保留卡片并如实写明状态，不假装读过。
-3. 每条出一张阅读卡片，保存到：$Root\cards\$Day\ ；再写今日日摘：$Root\daily\$Day.md，分隔线前正文不超过400字。
-4. 没有知识地图时，「与知识地图的关系」和「与你何干」都写「地图未就绪」，不要编造。
-5. 如果今天是周日，再按 ISO-8601 周完成周总结，只推荐一篇最值得我亲自读的文章。
-
-下面我粘贴今日记录：
+破万卷：这是今天的聊天记录
+（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）
 "@
 }
 
 function Show-NativeReminder {
-    param([Parameter(Mandatory = $true)][string]$Root)
-
     Add-Type -AssemblyName System.Windows.Forms
-    $prompt = Get-FeedPrompt -Root $Root -Day (Get-Date -Format 'yyyy-MM-dd')
-    $message = "今晚的记录，不必都由你读。`n`n请把今天的微信聊天记录粘贴给你的 Agent。点击确定后会复制一段投喂提示词；没有新内容时可以直接略过。"
+    $prompt = Get-FeedPrompt
+    $message = "今晚的记录，不必都由你读。`n`n请把今天的微信聊天导出 zip 交给你的 Agent，并说一句：破万卷：这是今天的聊天记录。`n点击确定后会复制这句投喂提示词；没有新内容时可以直接略过。"
     $choice = [System.Windows.Forms.MessageBox]::Show(
         $message,
         '破万卷 · 今日投喂',
@@ -47,7 +33,7 @@ function Show-NativeReminder {
         try {
             [System.Windows.Forms.Clipboard]::SetText($prompt)
             [void][System.Windows.Forms.MessageBox]::Show(
-                '投喂提示词已复制。请打开 Agent，粘贴提示词和今日记录。',
+                '投喂提示词已复制。请打开 Agent，粘贴这句话并附上今天的 zip。',
                 '破万卷',
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Information
@@ -55,7 +41,7 @@ function Show-NativeReminder {
         }
         catch {
             [void][System.Windows.Forms.MessageBox]::Show(
-                "剪贴板暂时不可用。请直接告诉 Agent：使用破万卷处理今日投喂。`n`n数据目录：$Root",
+                "剪贴板暂时不可用。请直接告诉 Agent：破万卷：这是今天的聊天记录（并附上今天的 zip）。",
                 '破万卷 · 请手动投喂',
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -65,20 +51,14 @@ function Show-NativeReminder {
 }
 
 if ($PrintPrompt) {
-    if (-not $DataRoot) {
-        $DataRoot = Join-Path ([Environment]::GetFolderPath('MyDocuments')) '破万卷'
-    }
-    # 只打印投喂提示词：不弹窗、不创建计划任务，也不创建任何目录。
+    # 只打印投喂提示词：不弹窗、不创建计划任务，也不创建任何目录；提示词不含本机路径。
     [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
-    Write-Output (Get-FeedPrompt -Root $DataRoot -Day (Get-Date -Format 'yyyy-MM-dd'))
+    Write-Output (Get-FeedPrompt)
     exit 0
 }
 
 if ($ShowReminder) {
-    if (-not $DataRoot) {
-        $DataRoot = Join-Path ([Environment]::GetFolderPath('MyDocuments')) '破万卷'
-    }
-    Show-NativeReminder -Root $DataRoot
+    Show-NativeReminder
     exit 0
 }
 

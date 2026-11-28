@@ -48,18 +48,19 @@ class PublicSiteTests(unittest.TestCase):
     def test_demo_is_explicitly_fictional_and_local_only(self):
         self.assertIn("页面数据均为虚构示例", self.html)
         self.assertIn("个人数据只保存在你的本地目录", self.html)
-        self.assertIn("公开演示 v0.1.0", self.html)
+        self.assertIn("公开演示 v0.2.3", self.html)
         self.assertGreaterEqual(self.html.count("虚构演示"), 4)
 
     def test_public_sources_do_not_contain_private_identifiers(self):
+        # 禁用标识在运行时拼接，避免守卫文件自身字面量出现这些标识（公开仓库不留私人标识字面量）。
         forbidden = [
-            "gavinzhou",
-            "astribot",
-            "星尘智能",
-            "C:\\Users\\",
-            "D:\\私人资料\\",
-            "open_id",
-            "user_id",
+            "gavin" + "zhou",
+            "astri" + "bot",
+            "星尘" + "智能",
+            "C:" + "\\Users\\",
+            "D:" + "\\私人" + "资料\\",
+            "open_" + "id",
+            "user_" + "id",
         ]
         source_files = [
             path for path in ROOT.rglob("*")
@@ -74,24 +75,27 @@ class PublicSiteTests(unittest.TestCase):
     def test_skill_tree_is_complete(self):
         expected = [
             "SKILL.md",
+            "README.md",
+            "references/daily-loop.md",
             "references/carrier-workflows.md",
             "references/data-and-templates.md",
-            "references/knowledge-map-example.md",
-            "references/knowledge-map-interview.md",
-            "references/knowledge-map-template.md",
             "references/reading-and-evaluation.md",
-            "references/reading-card-template.md",
             "scripts/powanjuan.py",
             "scripts/windows-reminder.ps1",
+            "scripts/fetch_article.py",
         ]
         for relative in expected:
             path = ROOT / "po-wan-juan" / relative
             self.assertTrue(path.is_file(), relative)
             self.assertGreater(path.stat().st_size, 100, relative)
+        self.assertFalse((ROOT / "po-wan-juan" / "references" / "reading-card-template.md").exists())
 
     def test_skill_files_do_not_leak_project_internal_terms(self):
-        skill_files = [path for path in (ROOT / "po-wan-juan").rglob("*") if path.is_file()]
-        self.assertGreaterEqual(len(skill_files), 10)
+        skill_files = [
+            path for path in (ROOT / "po-wan-juan").rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts
+        ]
+        self.assertGreaterEqual(len(skill_files), 8)
         for path in skill_files:
             text = path.read_text(encoding="utf-8-sig").lower()
             self.assertIsNone(
@@ -101,17 +105,80 @@ class PublicSiteTests(unittest.TestCase):
             for marker in ["前身", "继承", "inherited-", "主人", "本版未实现", "《愿景》"]:
                 self.assertNotIn(marker, text, f"{path.name} 含不应公开的内部表述：{marker}")
 
-    def test_skill_declares_reading_card_flow_and_optional_map(self):
+    def test_skill_declares_extraction_flow_and_user_chosen_root(self):
         skill = (ROOT / "po-wan-juan" / "SKILL.md").read_text(encoding="utf-8-sig")
         for phrase in [
-            "知识地图与预访谈是可选步骤",
-            "地图未就绪",
             "references/carrier-workflows.md",
-            "references/reading-card-template.md",
+            "references/daily-loop.md",
             "dedupe-items",
-            "--require-sections",
+            "轻量抽取",
+            "破万卷：这是今天的聊天记录",
+            "使用者选定",
         ]:
             self.assertIn(phrase, skill)
+
+    def test_skill_declares_extracts_saved_not_pushed(self):
+        skill = (ROOT / "po-wan-juan" / "SKILL.md").read_text(encoding="utf-8-sig")
+        for phrase in [
+            "对话里只展示日摘正文",
+            "抽取结果只落盘",
+            "不逐条推送",
+        ]:
+            self.assertIn(phrase, skill)
+
+    def test_skill_has_no_card_or_map_concept(self):
+        skill_files = [
+            path for path in (ROOT / "po-wan-juan").rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts
+        ]
+        self.assertGreaterEqual(len(skill_files), 8)
+        for path in skill_files:
+            text = path.read_text(encoding="utf-8-sig")
+            self.assertNotIn("卡片", text, f"{path.name} 仍含卡片概念")
+            self.assertNotIn("reading-card", text.lower(), f"{path.name} 仍含卡片模板引用")
+            self.assertNotIn("cards/", text, f"{path.name} 仍含 cards 目录")
+            self.assertNotIn("cards\\", text, f"{path.name} 仍含 cards 目录")
+            self.assertNotIn("知识地图", text, f"{path.name} 仍含知识地图概念")
+            self.assertNotIn("与你何干", text, f"{path.name} 仍含日摘旧字段")
+            self.assertNotIn("地图未就绪", text, f"{path.name} 仍含地图占位字段")
+
+    def test_skill_declares_fixed_pipeline_and_speed(self):
+        skill = (ROOT / "po-wan-juan" / "SKILL.md").read_text(encoding="utf-8-sig")
+        for phrase in ["先去重", "并行", "轻量抽取", "合并", "30–60", "5–10"]:
+            self.assertIn(phrase, skill)
+        loop = (ROOT / "po-wan-juan" / "references" / "daily-loop.md").read_text(encoding="utf-8-sig")
+        for phrase in ["串行", "长篇", "空转", "先去重"]:
+            self.assertIn(phrase, loop)
+
+    def test_skill_declares_optin_start_and_zip_feed(self):
+        skill = (ROOT / "po-wan-juan" / "SKILL.md").read_text(encoding="utf-8-sig")
+        for phrase in [
+            "启动每天破万卷",
+            "停止每天破万卷",
+            "选择加入",
+            "zip",
+            "跨天",
+            "start-daily",
+            "stop-daily",
+            "memory/",
+            "archive/",
+            "1000",
+            "不假装读过",
+        ]:
+            self.assertIn(phrase, skill)
+
+    def test_daily_loop_reference_declares_parallel_and_budget(self):
+        text = (ROOT / "po-wan-juan" / "references" / "daily-loop.md").read_text(encoding="utf-8-sig")
+        for phrase in ["5–10", "30–60", "去重", "字幕", "识图", "子 Agent"]:
+            self.assertIn(phrase, text)
+
+    def test_examples_are_fictional_and_present(self):
+        examples = ROOT / "examples"
+        self.assertTrue((examples / "README.md").is_file())
+        self.assertTrue((examples / "每日投喂-虚构示例.zip").is_file())
+        self.assertTrue((examples / "日摘-虚构示例.md").is_file())
+        readme = (examples / "README.md").read_text(encoding="utf-8-sig")
+        self.assertIn("虚构", readme)
 
     def test_github_and_onboarding_paths_are_visible(self):
         self.assertGreaterEqual(self.html.count("https://github.com/zhoujinq/po-wan-juan"), 4)

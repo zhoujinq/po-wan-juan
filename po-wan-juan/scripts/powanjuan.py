@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷：无第三方依赖的本地初始化、归档、周计算与输出校验工具。"""
+"""破万卷：无第三方依赖的本地初始化、归档、去重、选择加入、周计算与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import sys
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -19,73 +20,6 @@ except ImportError:  # pragma: no cover
 
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
-DAILY_SECTIONS = ("最值得知道", "与你何干", "留给你判断")
-
-# 初始化时写入的空白知识地图：状态固定为“待确认”，访谈是可选步骤。
-KNOWLEDGE_MAP_TEMPLATE = """# 知识地图
-
-- 状态：待确认
-- 版本：v0.1
-- 创建日期：{created}
-- 最后确认：未确认
-- 本地时区：{timezone}
-- 修订与回滚：修改前复制版本，并在 `profile/revisions.jsonl` 记录旧内容、新内容、来源、确认与回滚指向。
-
-## 阅读边界总览
-
-| 区域 | 当前边界 | 下一小步 | 条目ID |
-|---|---|---|---|
-| 已掌握 |  |  |  |
-| 正在学 |  |  |  |
-| 明确不懂 / 暂不碰 |  |  |  |
-
-## 事实（可独立核对）
-
-| ID | 事实 | 来源 | 日期 | 置信度 | 最后确认 |
-|---|---|---|---|---|---|
-| F-001 |  |  |  | 高/中/低 |  |
-
-## 用户自述（目标、经验、偏好与红线）
-
-| ID | 分类 | 自述 | 来源 | 日期 | 置信度 | 最后确认 |
-|---|---|---|---|---|---|---|
-| U-001 | 已掌握/正在学/暂不碰/90天目标/瓶颈/信息源/隐私红线 |  |  |  | 高/中/低 |  |
-
-## 90天目标与现实约束
-
-| 目标ID | 结果与验收方式 | 当前瓶颈 | 每周亲读预算 | 关联自述ID |
-|---|---|---|---|---|
-| G-001 |  |  |  |  |
-
-## 主要信息源与可信边界
-
-| 来源 | 用途 | 是否可作一手证据 | 关联区域 | 备注 |
-|---|---|---|---|---|
-|  |  | 是/否/需核查 |  |  |
-
-## Agent 假设（只能放待确认区）
-
-| ID | 假设 | 依据 | 来源 | 日期 | 置信度 | 待用户确认的问题 |
-|---|---|---|---|---|---|---|
-| A-001 |  |  |  |  | 低/中 |  |
-
-## 待确认区
-
-- [ ] 条目ID：待确认内容；来源；日期；需要用户判断什么。
-
-## 隐私红线
-
-- 禁止读取：
-- 禁止引用或公开：
-- 禁止推断：
-- 可读取但必须留在本地：
-
-## 修订记录
-
-| 日期 | 版本 | 修改摘要 | 用户确认 | 回滚指向 |
-|---|---|---|---|---|
-|  |  |  |  |  |
-"""
 
 
 def emit(data: dict) -> None:
@@ -130,7 +64,7 @@ def command_init(args: argparse.Namespace) -> int:
         root.mkdir(parents=True)
         created.append(str(root))
     for name in (
-        "profile", "inbox", "cards", "notes", "daily", "weekly", "memory", "state", "runtime"
+        "profile", "inbox", "notes", "daily", "weekly", "memory", "archive", "state", "runtime"
     ):
         path = root / name
         if not path.exists():
@@ -147,6 +81,14 @@ def command_init(args: argparse.Namespace) -> int:
                 "week_convention": "ISO-8601",
                 "daily_reminder": "22:00",
                 "weekly_review": "Sunday 22:15",
+                "feed_format": "zip",
+                "daily_loop": {
+                    "enabled": False,
+                    "started_at": None,
+                    "stopped_at": None,
+                    "reminder_time": "22:00",
+                    "reminder_channel": None,
+                },
                 "profile_confirmed": False,
                 "profile_confirmed_at": None,
             },
@@ -156,10 +98,6 @@ def command_init(args: argparse.Namespace) -> int:
         "profile/self.md": "# 我是谁\n\n> 仅记录用户确认的事实、角色与现实约束，并注明来源和日期。\n",
         "profile/goals.md": "# 目标与长期主题\n\n## 未来90天\n\n## 长期主题\n",
         "profile/preferences.md": "# 已确认偏好\n\n> 保存可观察、可评测的规则，不保存空泛人格标签。\n",
-        "profile/knowledge-map.md": KNOWLEDGE_MAP_TEMPLATE.format(
-            created=datetime.now().astimezone().date().isoformat(),
-            timezone=args.timezone,
-        ),
         "profile/evaluation.jsonl": "",
         "profile/revisions.jsonl": "",
         "state/ingest-log.jsonl": "",
@@ -174,7 +112,7 @@ def command_init(args: argparse.Namespace) -> int:
         "root": str(root),
         "created": created,
         "already_present": not created,
-        "next": "知识地图已建立，状态为“待确认”；访谈是可选步骤，用户明确要求时再进行。经用户确认后执行 confirm-profile。",
+        "next": "数据目录已就绪（存放目录由使用者选定）。经用户确认后执行 confirm-profile；启动每日循环用 start-daily。",
     })
     return 0
 
@@ -192,6 +130,121 @@ def command_confirm_profile(args: argparse.Namespace) -> int:
     return 0
 
 
+DAILY_LOOP_DEFAULTS = {
+    "enabled": False,
+    "started_at": None,
+    "stopped_at": None,
+    "reminder_time": "22:00",
+    "reminder_channel": None,
+}
+
+
+def load_config(root: Path) -> dict:
+    config_file = root / "config.json"
+    if not config_file.exists():
+        raise FileNotFoundError(f"找不到 {config_file}，请先执行 init。")
+    return json.loads(config_file.read_text(encoding="utf-8"))
+
+
+def save_config(root: Path, config: dict) -> None:
+    (root / "config.json").write_text(
+        json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def daily_loop_state(config: dict) -> dict:
+    state = dict(DAILY_LOOP_DEFAULTS)
+    state.update(config.get("daily_loop") or {})
+    return state
+
+
+def command_start_daily(args: argparse.Namespace) -> int:
+    """记录用户明确选择加入每日循环。只写本地配置，不创建任何系统任务。"""
+    root = root_path(args.root)
+    config = load_config(root)
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", args.reminder_time):
+        raise ValueError("提醒时间须为 HH:MM（24 小时制），例如 22:00。")
+    loop = daily_loop_state(config)
+    already = bool(loop.get("enabled"))
+    if not already:
+        loop["enabled"] = True
+        loop["started_at"] = datetime.now(timezone.utc).isoformat()
+        loop["stopped_at"] = None
+    loop["reminder_time"] = args.reminder_time
+    if args.reminder_channel:
+        loop["reminder_channel"] = args.reminder_channel
+    config["daily_loop"] = loop
+    config.setdefault("feed_format", "zip")
+    save_config(root, config)
+    emit({
+        "ok": True,
+        "already_enabled": already,
+        "daily_loop": loop,
+        "reminder_installed": False,
+        "config": str(root / "config.json"),
+        "next": "已记录选择加入。本命令不创建任何系统任务；22:00 提醒须另行经用户确认后，用宿主定时能力或 scripts/windows-reminder.ps1 安装。",
+    })
+    return 0
+
+
+def command_stop_daily(args: argparse.Namespace) -> int:
+    """停止每日循环。不删除个人数据，也不自动卸载已安装的提醒。"""
+    root = root_path(args.root)
+    config = load_config(root)
+    loop = daily_loop_state(config)
+    loop["enabled"] = False
+    loop["stopped_at"] = datetime.now(timezone.utc).isoformat()
+    config["daily_loop"] = loop
+    save_config(root, config)
+    emit({
+        "ok": True,
+        "daily_loop": loop,
+        "reminder_installed": False,
+        "next": "已停止每日循环；个人数据未删除。若此前安装过提醒，请经用户确认后用宿主定时能力或 windows-reminder.ps1 -Uninstall 移除。",
+    })
+    return 0
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    records = []
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                try:
+                    records.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    return records
+
+
+def append_raw_record(root: Path, day: date, raw: str, origin: str) -> tuple[bool, dict]:
+    """原样追加一份文字记录并按 SHA-256 去重。返回（是否重复, 事件）。"""
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    log_file = root / "state" / "ingest-log.jsonl"
+    if any(
+        item.get("sha256") == digest and item.get("kind", "text") == "text"
+        for item in read_jsonl(log_file)
+    ):
+        return True, {"sha256": digest}
+    inbox = root / "inbox" / f"{day.isoformat()}.md"
+    with inbox.open("a", encoding="utf-8", newline="\n") as handle:
+        if inbox.exists() and inbox.stat().st_size > 0:
+            handle.write("\n\n---\n\n")
+        handle.write(raw.rstrip() + "\n")
+    event = {
+        "kind": "text",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "date": day.isoformat(),
+        "sha256": digest,
+        "bytes": len(raw.encode("utf-8")),
+        "origin": origin,
+        "path": str(inbox),
+    }
+    with log_file.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+    return False, event
+
+
 def command_ingest(args: argparse.Namespace) -> int:
     root = root_path(args.root)
     if not (root / "config.json").exists():
@@ -205,33 +258,241 @@ def command_ingest(args: argparse.Namespace) -> int:
         origin = "command-line text"
     if not raw.strip():
         raise ValueError("原始记录为空，未写入。")
+    duplicate, event = append_raw_record(root, day, raw, origin)
+    if duplicate:
+        emit({"ok": True, "duplicate": True, "sha256": event["sha256"], "message": "相同内容已归档，本次跳过。"})
+        return 0
+    emit({"ok": True, "duplicate": False, **event})
+    return 0
 
-    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-    log_file = root / "state" / "ingest-log.jsonl"
-    existing = []
-    if log_file.exists():
-        for line in log_file.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                try:
-                    existing.append(json.loads(line))
-                except json.JSONDecodeError:
+
+# ---- 每日投喂 zip 摄入：归档 → 安全解压 → 文字原样落盘 → 拆条生成清单 ----
+
+URL_RE = re.compile(r"https?://[^\s\]\)<>\"'，。；、]+")
+MSG_HEADER_RE = re.compile(r"^\*\*(?P<sender>.+?)\*\*\s*·\s*(?P<time>.+?)\s*$")
+REL_TIME_RE = re.compile(
+    r"^(?:(?:昨天|前天|今天|明天)\s*\d{1,2}:\d{2}|(?:昨天|前天|今天|明天)"
+    r"|\d{4}-\d{2}-\d{2}(?:\s+\d{1,2}:\d{2})?|星期[一二三四五六日天](?:\s*\d{1,2}:\d{2})?|\d{1,2}:\d{2})$"
+)
+LINK_LINE_RE = re.compile(r"^\[链接\]\s*(?P<title>.*?)\s*(?P<url>https?://\S+)\s*$")
+IMG_MARK_RE = re.compile(r"^\[图片\]\s*(?P<name>.+?)\s*$")
+EMBED_RE = re.compile(r"!\[\[(?P<path>[^\]]+)\]\]")
+FRONTMATTER_RE = re.compile(r"\A---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
+TEXT_SUFFIXES = {".md", ".txt"}
+
+
+def classify_url(value: str) -> str:
+    low = value.lower()
+    if "mp.weixin.qq.com" in low:
+        return "公众号图文/纯图" if "t=pages/image_detail" in low else "公众号文章"
+    if "bilibili.com" in low or "b23.tv" in low:
+        return "B站视频"
+    if "channels.weixin.qq.com" in low:
+        return "视频号"
+    if "zhihu.com" in low:
+        return "知乎"
+    if "news.futunn.com" in low:
+        return "其他图文"
+    if "github.io" in low:
+        return "个人网页"
+    if "jyywiki.cn" in low:
+        return "课程主页"
+    return "网页链接"
+
+
+def classify_path(value: str) -> str:
+    suffix = Path(value).suffix.lower()
+    if suffix in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}:
+        return "贴图"
+    if suffix == ".pdf":
+        return "书PDF"
+    if suffix == ".epub":
+        return "书EPUB"
+    if suffix == ".zip":
+        return "嵌套归档"
+    if suffix in {".mp4", ".mov", ".mkv", ".webm"}:
+        return "视频文件"
+    return "文件"
+
+
+def parse_messages(text: str, source_file: str) -> list[dict]:
+    """把一份聊天文字记录拆成条目（不含 id）。
+
+    规则：导出 frontmatter、标题行与引用行视为脚手架跳过；
+    「**昵称** · 时间」头、独立时间行（含 昨天HH:MM）或整行裸 URL 开启一条新消息；
+    其余行并入当前消息。消息内每个 URL 独立成条，[图片]/![[…]] 成贴图条，
+    去掉 URL 与标记后仍有文字则另成一条随笔。混合消息因此拆为链接＋随笔。
+    """
+    text = FRONTMATTER_RE.sub("", text, count=1)
+    messages: list[dict] = []
+    current: dict | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith(">"):
+            continue
+        header = MSG_HEADER_RE.match(stripped)
+        if header:
+            current = {"time": header.group("time"), "lines": []}
+            messages.append(current)
+            continue
+        if REL_TIME_RE.match(stripped):
+            current = {"time": stripped, "lines": []}
+            messages.append(current)
+            continue
+        if URL_RE.fullmatch(stripped):
+            current = {"time": None, "lines": [stripped]}
+            messages.append(current)
+            continue
+        if current is None:
+            current = {"time": None, "lines": []}
+            messages.append(current)
+        current["lines"].append(line)
+
+    items: list[dict] = []
+    for message in messages:
+        body = "\n".join(message["lines"]).strip()
+        if not body:
+            continue
+        mtime = message["time"]
+        embeds = EMBED_RE.findall(body)
+        markers = IMG_MARK_RE.findall(body)
+        cleaned = "\n".join(
+            line for line in body.splitlines()
+            if not EMBED_RE.search(line.strip()) and not IMG_MARK_RE.match(line.strip())
+        ).strip()
+        image_paths = list(dict.fromkeys(embeds))
+        for name in markers:
+            if not any(name in path for path in image_paths):
+                image_paths.append(f"附件/{name}")
+        for path in image_paths:
+            items.append({
+                "type": "image", "carrier": classify_path(path), "title": "",
+                "path": path, "message_time": mtime, "source_file": source_file,
+            })
+        urls = list(dict.fromkeys(URL_RE.findall(cleaned)))
+        if urls:
+            titles = {}
+            for line in cleaned.splitlines():
+                match = LINK_LINE_RE.match(line.strip())
+                if match:
+                    titles[match.group("url")] = match.group("title")
+            for url in urls:
+                items.append({
+                    "type": "link", "carrier": classify_url(url), "title": titles.get(url, ""),
+                    "url": url, "message_time": mtime, "source_file": source_file,
+                })
+            residual_lines = []
+            for line in cleaned.splitlines():
+                stripped = line.strip()
+                if LINK_LINE_RE.match(stripped) or URL_RE.fullmatch(stripped):
                     continue
-    if any(item.get("sha256") == digest for item in existing):
-        emit({"ok": True, "duplicate": True, "sha256": digest, "message": "相同内容已归档，本次跳过。"})
+                residual_lines.append(URL_RE.sub("", line))
+            residual = re.sub(r"\n{3,}", "\n\n", "\n".join(residual_lines)).strip()
+            if residual:
+                items.append({
+                    "type": "note", "carrier": "随笔", "title": "",
+                    "text": residual, "message_time": mtime, "source_file": source_file,
+                })
+        elif cleaned:
+            items.append({
+                "type": "note", "carrier": "随笔", "title": "",
+                "text": cleaned, "message_time": mtime, "source_file": source_file,
+            })
+    return items
+
+
+def command_ingest_zip(args: argparse.Namespace) -> int:
+    """归档每日投喂 zip 到当天专用文件夹，安全解压、文字原样落盘并拆条生成清单。"""
+    root = root_path(args.root)
+    if not (root / "config.json").exists():
+        raise FileNotFoundError("数据目录尚未初始化，请先执行 init。")
+    zip_path = Path(args.zip).expanduser().resolve()
+    if not zip_path.is_file():
+        raise FileNotFoundError(f"找不到投喂 zip：{zip_path}")
+    day = parse_day(args.date, root)
+    data = zip_path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    log_file = root / "state" / "ingest-log.jsonl"
+    if any(entry.get("kind") == "zip" and entry.get("sha256") == digest for entry in read_jsonl(log_file)):
+        emit({"ok": True, "duplicate": True, "sha256": digest, "message": "相同 zip 已归档，本次跳过。"})
         return 0
 
-    inbox = root / "inbox" / f"{day.isoformat()}.md"
-    with inbox.open("a", encoding="utf-8", newline="\n") as handle:
-        if inbox.exists() and inbox.stat().st_size > 0:
-            handle.write("\n\n---\n\n")
-        handle.write(raw.rstrip() + "\n")
+    day_dir = root / "inbox" / day.isoformat()
+    extract_dir = day_dir / "解压"
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = day_dir / zip_path.name
+    if not archive_path.exists():
+        archive_path.write_bytes(data)
+
+    skipped: list[str] = []
+    extracted: list[str] = []
+    base = extract_dir.resolve()
+    with zipfile.ZipFile(zip_path) as handle:
+        for info in handle.infolist():
+            if info.is_dir():
+                continue
+            target = (extract_dir / info.filename).resolve()
+            if not target.is_relative_to(base):  # 防 zip-slip：越界条目一律跳过
+                skipped.append(info.filename)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(handle.read(info))
+            extracted.append(target.relative_to(base).as_posix())
+
+    items_file = root / "state" / f"items-{day.isoformat()}.jsonl"
+    existing_items = read_jsonl(items_file)
+    seq = len(existing_items)
+    new_items: list[dict] = []
+    text_files: list[str] = []
+    text_paths = sorted(
+        path for path in extract_dir.rglob("*")
+        if path.is_file() and path.suffix.lower() in TEXT_SUFFIXES
+    )
+    for path in text_paths:
+        raw = path.read_text(encoding="utf-8-sig")
+        rel = path.relative_to(extract_dir).as_posix()
+        text_files.append(rel)
+        append_raw_record(root, day, raw, origin=str(path))
+        for item in parse_messages(raw, rel):
+            seq += 1
+            item["id"] = f"{day.strftime('%Y%m%d')}-{seq:03d}"
+            new_items.append(item)
+
+    referenced = {normalize_path(item["path"]) for item in new_items + existing_items if item.get("path")}
+    other_paths = sorted(
+        path for path in extract_dir.rglob("*")
+        if path.is_file() and path.suffix.lower() not in TEXT_SUFFIXES
+    )
+    for path in other_paths:
+        rel = path.relative_to(extract_dir).as_posix()
+        norm = normalize_path(rel)
+        if norm in referenced or any(norm.endswith("/" + ref) or ref.endswith("/" + norm) for ref in referenced):
+            continue
+        seq += 1
+        new_items.append({
+            "id": f"{day.strftime('%Y%m%d')}-{seq:03d}", "type": "file",
+            "carrier": classify_path(rel), "title": path.name, "path": rel,
+            "message_time": None, "source_file": rel,
+        })
+
+    if new_items:
+        with items_file.open("a", encoding="utf-8", newline="\n") as handle:
+            for item in new_items:
+                handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+
     event = {
+        "kind": "zip",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "date": day.isoformat(),
         "sha256": digest,
-        "bytes": len(raw.encode("utf-8")),
-        "origin": origin,
-        "path": str(inbox),
+        "bytes": len(data),
+        "origin": str(zip_path),
+        "archive_path": str(archive_path),
+        "extracted_count": len(extracted),
+        "skipped": skipped,
+        "text_files": text_files,
+        "items_file": str(items_file),
+        "item_count": len(new_items),
     }
     with log_file.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(event, ensure_ascii=False) + "\n")
@@ -378,25 +639,17 @@ def command_validate_daily(args: argparse.Namespace) -> int:
     text = path.read_text(encoding="utf-8-sig")
     body = re.split(r"\r?\n---\r?\n", text, maxsplit=1)[0]
     count = len(re.sub(r"\s+", "", body))
-    missing_sections = [name for name in DAILY_SECTIONS if name not in body]
-    require_sections = getattr(args, "require_sections", False)
     too_long = count > args.limit
     emit({
-        "ok": not too_long and not (require_sections and missing_sections),
+        "ok": not too_long,
         "file": str(path),
         "count_non_whitespace": count,
         "limit": args.limit,
         "remaining": args.limit - count,
-        "rule": "第一个独立 --- 分隔线前的全部非空白字符，含标题。",
-        "require_sections": require_sections,
-        "sections": list(DAILY_SECTIONS),
-        "missing_sections": missing_sections,
-        "sections_rule": "开启 --require-sections 时正文须包含这三个小节；缺失时退出码为 3，字数超限仍为 2。",
+        "rule": "第一个独立 --- 分隔线前的全部非空白字符，含标题；只校验字数，不强制固定小节。",
     })
     if too_long:
         return 2
-    if require_sections and missing_sections:
-        return 3
     return 0
 
 
@@ -417,6 +670,8 @@ def command_status(args: argparse.Namespace) -> int:
         "root": str(root),
         "date": day.isoformat(),
         "profile_confirmed": bool(config.get("profile_confirmed", False)),
+        "feed_format": config.get("feed_format", "text"),
+        "daily_loop": daily_loop_state(config),
         "files": {name: {"path": str(path), "exists": path.exists()} for name, path in paths.items()},
         "week": week_info(day, root),
     })
@@ -436,6 +691,21 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument("--root", required=True)
     confirm.set_defaults(func=command_confirm_profile)
 
+    start = sub.add_parser("start-daily", help="记录用户明确选择加入每日循环；不创建系统任务")
+    start.add_argument("--root", required=True)
+    start.add_argument("--reminder-time", default="22:00", help="HH:MM，默认 22:00")
+    start.add_argument(
+        "--reminder-channel",
+        choices=["host", "windows-native", "none"],
+        default=None,
+        help="计划使用的提醒通道；仅记录意向，不代表已安装",
+    )
+    start.set_defaults(func=command_start_daily)
+
+    stop = sub.add_parser("stop-daily", help="停止每日循环；不删除个人数据，不自动卸载提醒")
+    stop.add_argument("--root", required=True)
+    stop.set_defaults(func=command_stop_daily)
+
     ingest = sub.add_parser("ingest", help="原样追加一份记录并按 SHA-256 去重")
     ingest.add_argument("--root", required=True)
     ingest.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
@@ -443,6 +713,12 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--file")
     source.add_argument("--text")
     ingest.set_defaults(func=command_ingest)
+
+    ingest_zip = sub.add_parser("ingest-zip", help="归档并安全解压每日投喂 zip，拆条生成条目清单")
+    ingest_zip.add_argument("--root", required=True)
+    ingest_zip.add_argument("--zip", required=True, help="每日微信聊天导出 zip 的路径")
+    ingest_zip.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    ingest_zip.set_defaults(func=command_ingest_zip)
 
     dedupe = sub.add_parser("dedupe-items", help="按链接、文字或附件路径做条目级去重")
     dedupe.add_argument("--file", required=True, help="条目清单 JSONL：每行含 id，以及 url、text、path 之一")
@@ -455,14 +731,9 @@ def build_parser() -> argparse.ArgumentParser:
     week.add_argument("--root", help="可选数据目录，用于返回对应文件路径和时区")
     week.set_defaults(func=command_week)
 
-    validate = sub.add_parser("validate-daily", help="校验每日正文非空白字符数")
+    validate = sub.add_parser("validate-daily", help="校验每日正文非空白字符数（只校字数，不强制小节）")
     validate.add_argument("--file", required=True)
     validate.add_argument("--limit", type=int, default=DAILY_LIMIT)
-    validate.add_argument(
-        "--require-sections",
-        action="store_true",
-        help="同时要求正文包含“最值得知道、与你何干、留给你判断”，缺失时退出码为 3",
-    )
     validate.set_defaults(func=command_validate_daily)
 
     status = sub.add_parser("status", help="检查当天文件、档案确认状态和周信息")

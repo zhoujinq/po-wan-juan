@@ -40,7 +40,7 @@ RETIRED_PHRASES = [
 
 @unittest.skipUnless(os.name == "nt" and POWERSHELL.is_file(), "需要 Windows PowerShell 5.1")
 class ReminderPromptTests(unittest.TestCase):
-    def test_prompt_is_one_line_feed_without_side_effects(self):
+    def test_prompt_is_exact_two_line_feed_without_side_effects(self):
         with tempfile.TemporaryDirectory(prefix="pwj-reminder-") as temp:
             data_root = Path(temp) / "虚构 数据"
             completed = subprocess.run(
@@ -65,7 +65,14 @@ class ReminderPromptTests(unittest.TestCase):
                 self.assertIn(phrase, completed.stdout)
             for phrase in RETIRED_PHRASES:
                 self.assertNotIn(phrase, completed.stdout)
-            # 提示词是一行话＋zip，不写死本机路径；不弹窗、不建任务、不创建数据目录。
+            # 提示词是固定两行＋zip 说明，不写死本机路径；不弹窗、不建任务、不创建数据目录。
+            exact = (
+                "破万卷：这是今天的聊天记录\n"
+                "（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）"
+            )
+            self.assertEqual(completed.stdout.strip(), exact)
+            self.assertIn("请附上今天的微信聊天导出 zip", completed.stdout)
+            self.assertIn("没有新内容可以直接略过", completed.stdout)
             self.assertNotIn(str(data_root), completed.stdout)
             self.assertFalse(data_root.exists())
 
@@ -107,7 +114,11 @@ class ReminderPromptTests(unittest.TestCase):
         self.assertIn("会重启 Edge，标签可恢复", completed.stdout)
         self.assertIn("其余流程照常", completed.stdout)
         self.assertIn("破万卷：这是今天的聊天记录", completed.stdout)
-        self.assertIn("也可以直接把 zip 的路径贴给 Agent", completed.stdout)
+        self.assertIn("请附上今天的微信聊天导出 zip", completed.stdout)
+        self.assertIn("没有新内容可以直接略过", completed.stdout)
+        self.assertIn("点确定后复制到剪贴板", completed.stdout)
+        self.assertNotIn("今晚的记录，不必都由你读", completed.stdout)
+        self.assertNotIn("投喂提示词已复制", completed.stdout)
         # 不写个人绝对路径进文案
         self.assertNotIn("C:\\Users\\", completed.stdout)
 
@@ -129,11 +140,24 @@ class ReminderPromptTests(unittest.TestCase):
             completed = self._run("-PrintMessage", "-Port", str(server.server_address[1]))
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertNotIn("【B站字幕降级】", completed.stdout)
-            # 主文案新措辞与端口无关，始终在场
-            self.assertIn("也可以直接把 zip 的路径贴给 Agent", completed.stdout)
+            # 主文案为两行投喂提示词，与端口无关，始终在场
+            self.assertIn("破万卷：这是今天的聊天记录", completed.stdout)
+            self.assertIn("请附上今天的微信聊天导出 zip", completed.stdout)
+            self.assertIn("点确定后复制到剪贴板", completed.stdout)
+            self.assertNotIn("今晚的记录，不必都由你读", completed.stdout)
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_script_has_only_one_reminder_messagebox(self):
+        text = SCRIPT.read_text(encoding="utf-8-sig")
+        self.assertEqual(text.count("[System.Windows.Forms.MessageBox]::Show"), 1)
+        self.assertNotIn("投喂提示词已复制", text)
+        self.assertNotIn("剪贴板暂时不可用", text)
+        self.assertNotIn("今晚的记录，不必都由你读", text)
+        self.assertIn("（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）", text)
+
+
 
 
 if __name__ == "__main__":

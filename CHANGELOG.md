@@ -4,6 +4,8 @@
 
 ## v1.0.0（相对 v0.2.3 · 可日常干活）
 
+- **第7轮·22:00 只弹一次、投喂提示词补足信息（t56u）**：22:00 提醒原先会连弹两个窗口（「今日投喂」后再弹「投喂提示词已复制」）。现只保留第一个弹窗：正文最前给出两行投喂提示词，点确定后复制到剪贴板，不再弹出第二窗（剪贴板失败也不再弹窗）。投喂提示词为两行：「破万卷：这是今天的聊天记录」＋「（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）」。分析完成后的结果弹窗（show-result.ps1 / run-daily --notify）不在 22:00 提醒路径上，本轮未关闭。
+
 - **B站 CC 字幕落地**：新增 `scripts/bili_cc.py`（纯标准库）。固定走 CDP 内存取登录态（默认连主 Edge 调试端口 9222；专用 Edge 档 headless 仅作已登录时的兜底，`Network.getCookies`），**不走 yt-dlp cookie 解密**（本机实测 Edge 独占锁、Edge/Chrome v20 应用绑定加密均不可行）。字幕配方 view→cid→player/v2→subtitles；UP主 CC（lan 非 `ai-`）优先，降级链 CC→登录态 AI 字幕→本地 ASR（`--asr-cmd` 若可用）→标「无字幕」，每条记录实际级别，绝不静默失败。cookie 值绝不写入文件/日志/仓库/对话，异常文本脱敏，输出前再做一次零泄漏保险。子命令 `fetch`/`login`/`check`/`detect`；`detect` 识别 Edge/Chrome 锁库与 v20 加密并给明确提示。自实现最小 RFC6455 WebSocket 客户端（ws:// 文本帧），无第三方依赖。
 - **第2轮·方案B为默认（主 Edge CDP）**：`fetch`/`check`/`detect` 与 `run-daily` 默认连 `127.0.0.1:9222`（`--connect-port`/`bili.connect_port` 可配置，0=禁用；`migrate-config` 对未设置值补 9222）。连不上→可见提示运行助手；方案A专用档**仅当目录已存在且已登录**才 headless 兜底，不新建档；全不行→该条标「需B站登录/需开启Edge调试端口」，降级链继续，标记进抽取记录、日志与 `state/failures-<date>.json` 的 `todo` 待办清单（`status`/`doctor` 可见），重跑可补 CC。
 - **第2轮·一键助手**：新增 `scripts/edge-debug-helper.ps1`（+`.cmd` 双击入口）。探测 9222→明确告知需重启 Edge（会关闭所有 Edge 窗口、标签可恢复）→**必须 Y/N 确认或 -Force**→只 CloseMainWindow 正常关窗并等待（绝不强杀；超时提示手动关，含启动增强指引）→以同一真实档案带 `--remote-debugging-port=9222 --restore-last-session` 重启→轮询端口如实报告。实测 Edge 158 有头模式静默忽略默认档调试开关（msedge.dll 内含限制字符串＋同基座 Chromium 158 有头实测），助手自动建 junction（`%LOCALAPPDATA%\PoWanJuan\edge-debug-profile`→真实档案，零复制、无需管理员）绕过。`-CheckOnly` 只探测、`-CreateShortcut` 建桌面「Edge（破万卷调试）」快捷方式、`-WhatIf` 干跑、`-Port` 换端口、`-UserDataDir`/`-NoJunction` 高级复核。

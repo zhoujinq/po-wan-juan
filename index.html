@@ -399,7 +399,7 @@
       <div class="wrap">
         <div class="section-heading">
           <h2>一晚，如何发生。</h2>
-          <p>每晚把当天的微信聊天导出 zip 交给 Agent，说一句「破万卷：这是今天的聊天记录」。它负责去重、轻量抽取，把原文、处理过程与结论分别落盘，下一次还能找到依据。</p>
+          <p>每晚把当天的微信聊天导出 zip 交给 Agent，把两行提示词「破万卷：这是今天的聊天记录」和「（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）」交给 Agent。它负责去重、轻量抽取，把原文、处理过程与结论分别落盘，下一次还能找到依据。</p>
         </div>
         <ol class="flow">
           <li><time>22:00</time><h3>原生弹窗</h3><p>Windows 提醒出现。点击后复制一行投喂提示词，不自动读取微信。</p><code>USER / ZIP</code></li>
@@ -520,7 +520,7 @@
         </div>
         <div class="prompt-box">
           <h3>把这句话交给你的 Agent</h3>
-          <p class="prompt-text" id="onboarding-prompt">启动每天破万卷。请先让我选定一个本地存放目录（你记住即可，不要写死默认路径），再确认时区与每天 22:00 的提醒、每周日 22:15 的周总结。之后我每天只说一句「破万卷：这是今天的聊天记录」并附上当天的 zip，你负责去重、轻量抽取、落盘，并给我不超过 400 字的日摘。不要在我确认前修改长期偏好或创建系统任务。</p>
+          <p class="prompt-text" id="onboarding-prompt">启动每天破万卷。请先让我选定一个本地存放目录（你记住即可，不要写死默认路径），再确认时区与每天 22:00 的提醒、每周日 22:15 的周总结。之后我每天说「破万卷：这是今天的聊天记录」（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）并附上当天的 zip，你负责去重、轻量抽取、落盘，并给我不超过 400 字的日摘。不要在我确认前修改长期偏好或创建系统任务。</p>
           <button class="button copy-button" type="button" data-copy-target="onboarding-prompt">复制启动指令</button>
           <a class="button secondary" href="https://github.com/zhoujinq/po-wan-juan/tree/main/po-wan-juan" target="_blank" rel="noopener">查看 Skill 文件</a>
           <p class="install-warning"> Skill 不自动读取微信；文章与视频能否深读取决于宿主可用的浏览和解析能力。电脑关机时 22:00 无法弹窗，Windows 会在条件允许时补跑。其他系统可使用宿主已有的定时能力。</p>

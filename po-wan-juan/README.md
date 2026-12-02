@@ -20,9 +20,10 @@
 2. 运行 `init` 初始化数据目录，运行 `start-daily` 记录选择加入。
 3. 提醒安装须你**另行确认**：用宿主定时能力，或 Windows 脚本 `scripts/windows-reminder.ps1`。
 
-之后每天 22:00 提醒你把当天的微信聊天导出 zip 交给 Agent。你每天只需说一行话并附上 zip：
+之后每天 22:00 只弹一次窗，提醒你把当天的微信聊天导出 zip 交给 Agent。你每天把下面两行交给 Agent（没有新内容可略过）：
 
-> **破万卷：这是今天的聊天记录**
+> **破万卷：这是今天的聊天记录**  
+> **（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）**
 
 对话里只交付 400 字内日摘正文和文件位置。
 
@@ -47,5 +48,6 @@
 - **用户画像只放本地（第6轮）**：`init` 在数据目录建空白模板 `profile/coach-profile.json`（字段：schema_version/role_context/focus_areas/priorities/tone/avoid/notes），`migrate-config` 对旧目录补建，已存在绝不覆盖；撰写日报/周报前先读它，缺失或空白按通用定位写并提示补全。`python scripts/powanjuan.py coach-profile --root "<数据目录>"` 只报告路径与填写状态，不打印内容；该文件绝不进公开仓库（`.gitignore` 已加规则），仓库只放虚构示例 `examples/coach-profile-虚构示例.json`。
 - **结果摘要与弹窗（第5轮）**：`python scripts/powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]` 写 `state/summary-<date>.json`（脚本/端到端耗时、本次新消息时间范围[全重复为 null]、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径；遗留条目计入 excluded_stale 不进计数）。`scripts/show-result.ps1 -SummaryPath "<summary.json>"` 弹「破万卷·今日结果」窗，点确定用默认程序打开完整日报、取消不打开；`-PrintMessage` 只打印不弹窗、`-NoOpen` 确定后不打开。`run-daily --notify` 结束后自动完成这两步（默认关闭）。
 - **22:00 提醒措辞（第5轮）**：主文案新增「也可以直接把 zip 的路径贴给 Agent」；B站降级提示改为四步写法——先在 `edge://settings/system` 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 `scripts\edge-debug-helper.cmd` 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。
+- **22:00 只弹一次＋提示词补足信息（第7轮 t56u）**：22:00 只保留第一个弹窗（不再弹出「投喂提示词已复制」）；弹窗与剪贴板使用两行投喂提示词「破万卷：这是今天的聊天记录」＋「（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）」。
 
 详细流程见 `SKILL.md` 与 `references/daily-loop.md`；B站登录与排障见仓库 `README.md`。

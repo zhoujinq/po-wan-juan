@@ -149,6 +149,8 @@ class PublicSiteTests(unittest.TestCase):
             "dedupe-items",
             "轻量抽取",
             "破万卷：这是今天的聊天记录",
+    "请附上今天的微信聊天导出 zip",
+    "没有新内容可以直接略过",
             "使用者选定",
         ]:
             self.assertIn(phrase, skill)

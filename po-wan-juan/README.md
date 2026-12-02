@@ -39,6 +39,8 @@
 - `bili_cc.py`：B站 UP主 CC 字幕优先，AI 字幕/本地转写降级，无字幕如实标注；登录态经 CDP 只在内存读取，cookie 绝不落盘。**默认方案B：连主 Edge 调试端口 9222**；端口未开且无已登录专用档时该条标「需B站登录/需开启Edge调试端口」，降级链继续、待办可见。
 - `edge-debug-helper.ps1`（+`.cmd`）：主 Edge 调试端口一键助手。一次性四步：运行助手 → 确认重启 Edge（Y/N，只正常关窗、绝不强杀）→ 在 Edge 里确认 B站已登录 → `python scripts/bili_cc.py check` 看到 login=true。可选 `-CreateShortcut` 建桌面「Edge（破万卷调试）」快捷方式；`-CheckOnly` 只探测、`-WhatIf` 干跑。Edge 136+ 默认档会静默忽略调试开关，助手用 junction（指向同一真实档案，零复制）绕过。
 - 方案A兜底（可选）：`python scripts/bili_cc.py login --profile-dir "<数据目录>/runtime/bili-edge-profile"` 一次性登录专用档；仅当该档已存在且已登录时，主端口连不上才自动兜底。
-- 旧数据目录升级：`python scripts/powanjuan.py migrate-config --root "<数据目录>"`（不覆盖已有值；`bili.connect_port` 未设置时补默认 9222）。
+- 旧数据目录升级：`python scripts/powanjuan.py migrate-config --root "<数据目录>"`（不覆盖已有值；`bili.connect_port` 未设置时补默认 9222；第3轮起补 `archive_dir`）。
+- **聊天落盘存档（第3轮）**：`ingest-zip --zip` 直接粘贴 zip 路径即可（带/不带引号、含中文空格都行）。脚本先把聊天落盘存档到**仓库外**的存档目录（`config.archive_dir` 可改；未设置时读每用户默认文件 `%LOCALAPPDATA%\PoWanJuan\archive-dir.txt`），再只以**新消息**拆条。存档里：原始 zip 留底、聊天记录按实际消息时间范围智能重命名《YYYY-MM-DD HHMM~YYYY-MM-DD HHMM》.txt（同范围不同内容加 -2/-3；解析不出时间保留原名并标注）、附件按内容哈希去重；`_存档索引.md` 看文件表、合并覆盖区间、间隙与重叠、最近入档记录。重叠导出消息级去重：同内容不同时间不算重复，全重复标 `all duplicate`。批量补录旧导出：`archive-backfill --source "<来源目录>" --report "<报告.md>"`（源只读只复制，重跑零新增）；`archive-index` 重建索引。聊天原文绝不进仓库/证据/报告。
+- **VCaption/SRT 导出字幕（第3轮，零登录）**：B站视频没有登录态时，可把浏览器扩展导出的字幕文件直接贴给 `python scripts/bili_cc.py fetch --url <BV号或链接> --out "<输出目录>" --user-export "<导出.md或.srt>"`——显式贴时最优先、不取 cookie、离线可用；加 `--user-export-fallback` 则排在 CC/AI 之后作兜底，也可在 `config.json` 的 `bili.user_exports` 按 BV 号映射。格式不识别会明确报错。
 
 详细流程见 `SKILL.md` 与 `references/daily-loop.md`；B站登录与排障见仓库 `README.md`。

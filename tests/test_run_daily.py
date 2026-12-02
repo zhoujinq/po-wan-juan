@@ -73,6 +73,11 @@ class RunDailyTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "synthetic-data"
         self.call(powanjuan.command_init, root=str(self.root), timezone="Asia/Shanghai")
+        # 第3轮：落盘存档指向临时目录，测试密闭、不触碰真实存档
+        config_file = self.root / "config.json"
+        config = json.loads(config_file.read_text(encoding="utf-8"))
+        config["archive_dir"] = str(Path(self.temp.name) / "archive-store")
+        config_file.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
         self.fa = FakeFetchArticle()
         self.bc = FakeBiliCC()
         self._orig_loader = powanjuan.load_sibling

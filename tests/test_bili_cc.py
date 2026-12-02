@@ -344,5 +344,145 @@ class PortFirstPathTests(unittest.TestCase):
         self.assertNotIn(FAKE_SESS, json.dumps(report, ensure_ascii=False))
 
 
+class UserExportTests(unittest.TestCase):
+    """第3轮 A5：VCaption 导出 .md/.srt 作零登录兜底；显式贴时优先；格式不识别明确报错。
+
+    全部合成假字幕，不触网、不取 cookie、不使用真实导出文件。
+    """
+
+    MD = (
+        "# 虚构课程标题 [15-虚构/26虚构软件工程/虚构大学]\n\n"
+        "> https://www.bilibili.com/video/BV1fictional/\n"
+        ">\n"
+        "> 虚构署名 2026-12-01 14:57:20\n\n"
+        "## 虚构章节一\n\n"
+        "00:00 第一句虚构字幕\n"
+        "00:04 第二句虚构字幕\n"
+        "## 虚构章节二\n"
+        "01:02:03 长视频小时段虚构字幕\n"
+    )
+    SRT = (
+        "1\n00:00:01,000 --> 00:00:03,000\n第一句虚构字幕\n\n"
+        "2\n00:00:04,500 --> 00:00:06,000\n第二句虚构字幕\n"
+    )
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="bili-export-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.out = Path(self.temp.name) / "out"
+        self._orig_cookies = bili_cc.cookies_from_cdp
+        self._orig_api = bili_cc.api_get
+        self.addCleanup(self._restore)
+
+        def no_cookies(*args, **kwargs):
+            raise AssertionError("用户导出优先模式不应取 cookie")
+
+        bili_cc.cookies_from_cdp = no_cookies
+        bili_cc.api_get = fake_api_factory([])
+
+    def _restore(self):
+        bili_cc.cookies_from_cdp = self._orig_cookies
+        bili_cc.api_get = self._orig_api
+
+    def write_export(self, name, text):
+        path = Path(self.temp.name) / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_parse_vcaption_md_mmss_and_hhmmss(self):
+        data = bili_cc.parse_vcaption_export(self.MD)
+        self.assertEqual(data["format"], "vcaption-md")
+        self.assertEqual(data["title"], "虚构课程标题 [15-虚构/26虚构软件工程/虚构大学]")
+        self.assertIn("BV1fictional", data["link"])
+        self.assertEqual([s["from"] for s in data["segments"]], [0, 4, 3723])
+        self.assertEqual(data["segments"][2]["content"], "长视频小时段虚构字幕")
+        self.assertEqual(data["skipped_lines"], 0)
+
+    def test_parse_srt(self):
+        data = bili_cc.parse_srt(self.SRT)
+        self.assertEqual(len(data["segments"]), 2)
+        self.assertEqual(data["segments"][0]["from"], 1.0)
+        self.assertEqual(data["segments"][0]["to"], 3.0)
+        self.assertEqual(data["segments"][1]["content"], "第二句虚构字幕")
+
+    def test_unrecognized_format_raises_clear_error(self):
+        with self.assertRaises(bili_cc.BiliCCError) as ctx:
+            bili_cc.parse_vcaption_export("# 只有标题\n\n没有任何时间戳行的虚构文本\n")
+        self.assertIn("格式不识别", str(ctx.exception))
+        with self.assertRaises(bili_cc.BiliCCError):
+            bili_cc.parse_srt("没有时间轴的虚构文本\n")
+
+    def test_fetch_priority_zero_login_and_source_label(self):
+        path = self.write_export("虚构导出.md", self.MD)
+        result = bili_cc.fetch_subtitle("https://www.bilibili.com/video/BV1fictional/",
+                                        self.out, user_export=path)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["level"], "user-export")
+        self.assertEqual(result["subtitle_source"], "用户导出(VCaption)")
+        self.assertEqual(result["segments_count"], 3)
+        self.assertFalse(result["login"])
+        self.assertIsNone(result["needs_action"])
+        self.assertIn("无需登录", result["cookie_source"])
+        export_attempts = [a for a in result["attempts"] if a["level"] == "user-export"]
+        self.assertEqual(export_attempts[0]["result"], "ok")
+        self.assertEqual(export_attempts[0]["source"], "用户导出(VCaption)")
+        text = Path(result["text_file"]).read_text(encoding="utf-8")
+        self.assertEqual(text.splitlines()[0], "第一句虚构字幕")
+        segments = json.loads(Path(result["subtitle_file"]).read_text(encoding="utf-8"))
+        self.assertEqual(segments[0]["to"], 4)  # 下一段起点补齐 to
+
+    def test_fetch_invalid_export_gives_clear_error(self):
+        path = self.write_export("坏导出.md", "# 标题\n\n没有时间戳\n")
+        result = bili_cc.fetch_subtitle("BV1fictional", self.out, user_export=path)
+        self.assertFalse(result["ok"])
+        self.assertIn("格式不识别", result["error"])
+
+    def test_unsupported_extension_clear_error(self):
+        path = self.write_export("导出.docx", self.MD)
+        with self.assertRaises(bili_cc.BiliCCError) as ctx:
+            bili_cc.load_user_export(path)
+        self.assertIn("不支持", str(ctx.exception))
+
+    def test_srt_export_supported(self):
+        path = self.write_export("虚构导出.srt", self.SRT)
+        result = bili_cc.fetch_subtitle("BV1fictional", self.out, user_export=path)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["subtitle_source"], "用户导出(SRT)")
+        self.assertEqual(result["segments_count"], 2)
+
+    def test_fallback_mode_after_login_tiers_before_asr(self):
+        bili_cc.cookies_from_cdp = lambda *a, **k: ({}, "无登录（主Edge端口未开且无已登录专用档）", [])
+        path = self.write_export("虚构导出.md", self.MD)
+        # 有 CC 时 CC 优先（导出只作兜底）
+        bili_cc.api_get = fake_api_factory([{"lan": "zh-CN", "subtitle_url": "//example.com/cc.json"}])
+        result = bili_cc.fetch_subtitle("BV1fictional", self.out, user_export=path,
+                                        user_export_priority=False)
+        self.assertEqual(result["level"], "cc")
+        # 无 CC/AI 时轮到导出，排在 ASR 之前
+        bili_cc.api_get = fake_api_factory([])
+        result = bili_cc.fetch_subtitle("BV1fictional", self.out, user_export=path,
+                                        user_export_priority=False)
+        self.assertEqual(result["level"], "user-export")
+        levels = [a["level"] for a in result["attempts"]]
+        self.assertLess(levels.index("user-export"), levels.index("asr"))
+        asr_entry = [a for a in result["attempts"] if a["level"] == "asr"][0]
+        self.assertEqual(asr_entry["result"], "skipped")
+
+    def test_need_login_subtitle_surfaced_in_attempts(self):
+        def api(url, jar, timeout=20.0, send_cookies=True):
+            if "web-interface/view" in url:
+                return {"code": 0, "data": {"cid": 123, "title": "虚构视频标题", "duration": 600}}
+            if "player/v2" in url:
+                return {"code": 0, "data": {"subtitle": {"subtitles": [], "need_login_subtitle": True}}}
+            return {"body": []}
+
+        bili_cc.cookies_from_cdp = lambda *a, **k: ({}, "无登录", [])
+        bili_cc.api_get = api
+        result = bili_cc.fetch_subtitle("BV1fictional", self.out)
+        list_entry = [a for a in result["attempts"] if a["level"] == "list"][0]
+        self.assertTrue(list_entry["need_login_subtitle"])
+        self.assertEqual(list_entry["subtitles"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

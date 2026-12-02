@@ -18,8 +18,9 @@ r"""B站 CC 字幕取数（v1.0.0，纯标准库）。
 浏览器自身的加密 cookie 存储是浏览器登录的固有行为，本工具不读取、不导出。
 
 字幕 API 配方：view→cid；player/v2→subtitles[]；lan 非 ai- 前缀为 UP主 CC，
-ai- 前缀为登录态 AI 字幕。降级链：CC → AI 字幕 → 本地 ASR（若可用）→ 标「无字幕」，
-每一级尝试都写进结果的 attempts，绝不静默失败。
+ai- 前缀为登录态 AI 字幕。降级链：CC → AI 字幕 → 用户导出字幕（VCaption .md/.srt，
+零登录兜底，--user-export）→ 本地 ASR（若可用）→ 标「无字幕」，
+每一级尝试都写进结果的 attempts，绝不静默失败。用户显式贴导出时默认最先使用。
 """
 
 from __future__ import annotations
@@ -363,6 +364,138 @@ def cookie_header(jar: dict[str, str]) -> str:
     return "; ".join(f"{name}={value}" for name, value in jar.items())
 
 
+# ---- 用户导出字幕（VCaption .md / .srt，零登录兜底，第3轮 A5） ----
+
+VC_LINE_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\s+(.+)$")
+SRT_TIME_RE = re.compile(
+    r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})"
+)
+
+
+def parse_vcaption_export(text: str) -> dict:
+    """VCaption 导出 .md：首行 # 标题、> 链接/署名、## 章节，随后每行 MM:SS 文本。
+
+    同时容错 HH:MM:SS（长视频超过 1 小时后 VCaption 用三段式）。
+    找不到任何时间戳行 → 明确报错，不静默。
+    """
+    title = None
+    link = None
+    segments: list[dict] = []
+    skipped = 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            if title is None and stripped.startswith("# "):
+                title = stripped[2:].strip()
+            continue
+        if stripped.startswith(">"):
+            if link is None:
+                match = re.search(r"https?://\S+", stripped)
+                if match:
+                    link = match.group(0)
+            continue
+        match = VC_LINE_RE.match(stripped)
+        if match:
+            hours, minutes, seconds, content = match.groups()
+            start = (int(hours) * 3600 if hours else 0) + int(minutes) * 60 + int(seconds)
+            segments.append({"from": start, "content": content.strip()})
+        else:
+            skipped += 1
+    if not segments:
+        raise BiliCCError(
+            "字幕导出格式不识别：未找到任何「MM:SS 文本」或「HH:MM:SS 文本」时间戳行（VCaption .md）"
+        )
+    return {"format": "vcaption-md", "title": title, "link": link,
+            "segments": segments, "skipped_lines": skipped}
+
+
+def parse_srt(text: str) -> dict:
+    """标准 SRT：序号行可缺，时间轴 HH:MM:SS,mmm --> HH:MM:SS,mmm，随后文本行。"""
+    segments: list[dict] = []
+    skipped = 0
+    for block in re.split(r"\n\s*\n", text.strip()):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        time_index = next((i for i, line in enumerate(lines) if SRT_TIME_RE.search(line)), None)
+        if time_index is None:
+            skipped += 1
+            continue
+        match = SRT_TIME_RE.search(lines[time_index])
+        values = [int(group) for group in match.groups()]
+        start = values[0] * 3600 + values[1] * 60 + values[2] + values[3] / 1000
+        end = values[4] * 3600 + values[5] * 60 + values[6] + values[7] / 1000
+        content = "\n".join(lines[time_index + 1:])
+        if not content:
+            skipped += 1
+            continue
+        segments.append({"from": round(start, 3), "to": round(end, 3), "content": content})
+    if not segments:
+        raise BiliCCError(
+            "字幕导出格式不识别：未找到任何 SRT 时间轴行（HH:MM:SS,mmm --> HH:MM:SS,mmm）"
+        )
+    return {"format": "srt", "title": None, "link": None,
+            "segments": segments, "skipped_lines": skipped}
+
+
+def load_user_export(path: Path) -> dict:
+    """按扩展名分派解析用户贴的导出文件；不存在/不识别给明确报错。"""
+    path = Path(path).expanduser()
+    if not path.is_file():
+        raise BiliCCError(f"用户导出字幕文件不存在：{path}")
+    raw = path.read_text(encoding="utf-8-sig", errors="replace")
+    suffix = path.suffix.lower()
+    if suffix in {".md", ".markdown"}:
+        data = parse_vcaption_export(raw)
+    elif suffix == ".srt":
+        data = parse_srt(raw)
+    elif suffix == ".txt":
+        try:
+            data = parse_vcaption_export(raw)
+        except BiliCCError:
+            data = parse_srt(raw)
+    else:
+        raise BiliCCError(f"不支持的导出扩展名 {suffix or '无'}：仅支持 .md/.srt（VCaption 导出）")
+    data["path"] = str(path)
+    return data
+
+
+def _finish_with_export(result: dict, export_data: dict, out_dir: Path,
+                        bvid: str | None, attempts: list, duration=None) -> None:
+    """用用户导出字幕完成结果：写盘格式与 CC/AI 一致，来源标「用户导出(VCaption/SRT)」。"""
+    segments = export_data["segments"]
+    for index, segment in enumerate(segments):
+        if "to" not in segment:
+            if index + 1 < len(segments):
+                segment["to"] = segments[index + 1]["from"]
+            else:
+                segment["to"] = duration if duration and duration > segment["from"] else segment["from"] + 2
+    text = "\n".join(segment["content"] for segment in segments)
+    stem = bvid or result.get("bvid") or "video"
+    subtitle_file = out_dir / f"{stem}-subtitle.json"
+    text_file = out_dir / f"{stem}-subtitle.txt"
+    subtitle_file.write_text(json.dumps(segments, ensure_ascii=False, indent=1), encoding="utf-8")
+    text_file.write_text(text, encoding="utf-8")
+    source_label = "用户导出(VCaption)" if export_data["format"] == "vcaption-md" else "用户导出(SRT)"
+    link = export_data.get("link") or ""
+    if bvid and link:
+        match = BV_RE.search(link)
+        if match and match.group(1) != bvid:
+            attempts.append({"level": "user-export", "result": "note",
+                             "reason": f"导出文件链接 BV={match.group(1)} 与请求 BV={bvid} 不一致，按用户显式指定继续"})
+    attempts.append({"level": "user-export", "result": "ok", "source": source_label,
+                     "segments": len(segments), "file": export_data.get("path", "")})
+    result.update(
+        ok=True, level="user-export", lan=None,
+        title=result.get("title") or export_data.get("title"),
+        chars=len(re.sub(r"\s+", "", text)), segments_count=len(segments),
+        subtitle_file=str(subtitle_file), text_file=str(text_file),
+        subtitle_source=source_label, needs_action=None,
+    )
+
+
 # ---- B站字幕 API ----
 
 def extract_bvid(url_or_bvid: str) -> str:
@@ -398,31 +531,43 @@ def api_get(url: str, jar: dict[str, str], timeout: float = 20.0, send_cookies: 
 def fetch_subtitle(url_or_id: str, out_dir: Path, profile_dir: Path | None = None,
                    connect_port: int | None = DEFAULT_CDP_PORT, prefer: str = "cc",
                    timeout: float = 60.0, asr_cmd: str | None = None,
-                   no_login: bool = False) -> dict:
+                   no_login: bool = False, user_export: str | Path | None = None,
+                   user_export_priority: bool = True) -> dict:
     """取一个 B站视频的字幕，按降级链尝试，返回可落盘的结果摘要（不含 cookie 值）。
 
     prefer="cc"：UP主 CC 优先；prefer="ai"：跳过 CC 直接 AI（用于降级实测）。
     no_login=True：完全不取 cookie，验证公开可得性。
+    user_export：用户贴的 VCaption 导出 .md/.srt 路径（零登录兜底）。
+      user_export_priority=True（默认，用户显式贴时）：最先使用，不取 cookie；
+      False：排在 CC/AI（需登录）之后、本地 ASR 之前。格式不识别给明确报错。
     """
     started = time.monotonic()
     out_dir.mkdir(parents=True, exist_ok=True)
     id_kind, id_value = extract_video_id(url_or_id)
     bvid = id_value if id_kind == "bvid" else None
     attempts: list[dict] = []
+    export_data = None
+    export_error = None
+    if user_export:
+        try:
+            export_data = load_user_export(Path(user_export))
+        except BiliCCError as exc:
+            export_error = str(exc)
+    export_first = bool(user_export and user_export_priority)
     jar: dict[str, str] = {}
     source = "无登录"
     present: list[str] = []
-    if not no_login:
+    if not no_login and not export_first:
         try:
             jar, source, present = cookies_from_cdp(profile_dir, connect_port, attempts=attempts)
         except BiliCCError as exc:
             attempts.append({"level": "cookie", "result": "failed", "reason": str(exc)})
             source = "取cookie失败，转无登录尝试"
     logged_in = "SESSDATA" in present
-    needs_action = None if (no_login or logged_in) else NEEDS_ACTION_MARK
+    needs_action = None if (no_login or logged_in or export_first) else NEEDS_ACTION_MARK
     if needs_action:
         attempts.append({"level": "degrade", "result": "marked",
-                         "reason": f"{NEEDS_ACTION_MARK}；降级链继续（AI字幕→本地ASR→无字幕）",
+                         "reason": f"{NEEDS_ACTION_MARK}；降级链继续（AI字幕→用户导出→本地ASR→无字幕）",
                          "hint": HELPER_HINT_PORT})
     login_path = ("main-port" if source.startswith("主Edge调试端口")
                   else "profile-fallback" if source.startswith("专用Edge档兜底") else "none")
@@ -434,9 +579,34 @@ def fetch_subtitle(url_or_id: str, out_dir: Path, profile_dir: Path | None = Non
         "needs_action": needs_action, "level": "none", "lan": None,
         "title": None, "cid": None, "video_duration_seconds": None,
         "chars": 0, "segments_count": 0, "subtitle_file": None, "text_file": None,
-        "attempts": attempts, "error": None,
+        "subtitle_source": None, "attempts": attempts, "error": None,
     }
     secrets = tuple(jar.values())
+
+    # 用户显式贴导出：优先使用，零登录（不取 cookie）；格式不识别→明确报错
+    if user_export and user_export_priority:
+        if export_error:
+            attempts.append({"level": "user-export", "result": "failed", "reason": export_error})
+            result["error"] = export_error
+            result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+            return result
+        result["cookie_source"] = "无需登录（用户导出）"
+        try:
+            view = api_get(f"https://api.bilibili.com/x/web-interface/view?{id_kind}={id_value}",
+                           {}, timeout, send_cookies=False)
+            if view.get("code") == 0:
+                data = view["data"]
+                result.update(title=data.get("title"), cid=data.get("cid"),
+                              video_duration_seconds=data.get("duration"),
+                              bvid=data.get("bvid") or bvid)
+        except BiliCCError as exc:
+            attempts.append({"level": "view", "result": "unavailable",
+                             "reason": f"匿名 view API 不可用（离线可用导出文件标题）：{exc}"})
+        _finish_with_export(result, export_data, out_dir, result.get("bvid") or bvid,
+                            attempts, duration=result.get("video_duration_seconds"))
+        result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+        return result
+
     try:
         view = api_get(f"https://api.bilibili.com/x/web-interface/view?{id_kind}={id_value}", jar, timeout)
         if view.get("code") != 0:
@@ -450,10 +620,12 @@ def fetch_subtitle(url_or_id: str, out_dir: Path, profile_dir: Path | None = Non
         player = api_get(f"https://api.bilibili.com/x/player/v2?bvid={bvid}&cid={cid}", jar, timeout)
         if player.get("code") != 0:
             raise BiliCCError(f"player/v2 API code={player.get('code')} message={player.get('message', '')}", secrets)
-        subtitles = ((player.get("data") or {}).get("subtitle") or {}).get("subtitles") or []
+        subtitle_block = ((player.get("data") or {}).get("subtitle") or {})
+        subtitles = subtitle_block.get("subtitles") or []
         cc = [s for s in subtitles if not str(s.get("lan", "")).startswith("ai-")]
         ai = [s for s in subtitles if str(s.get("lan", "")).startswith("ai-")]
         attempts.append({"level": "list", "result": "ok",
+                         "need_login_subtitle": subtitle_block.get("need_login_subtitle"),
                          "subtitles": [{"lan": s.get("lan"), "ai_type": s.get("ai_type", 0)} for s in subtitles]})
 
         chosen, level = None, None
@@ -491,8 +663,16 @@ def fetch_subtitle(url_or_id: str, out_dir: Path, profile_dir: Path | None = Non
                 subtitle_file=str(subtitle_file), text_file=str(text_file),
             )
         else:
+            # 降级链：CC/AI（需登录）之后、本地 ASR 之前——用户导出字幕（零登录兜底）
+            used_export = False
+            if export_data is not None:
+                _finish_with_export(result, export_data, out_dir, bvid, attempts,
+                                    duration=data.get("duration"))
+                used_export = True
+            elif export_error:
+                attempts.append({"level": "user-export", "result": "failed", "reason": export_error})
             asr_done = False
-            if asr_cmd:
+            if not used_export and asr_cmd:
                 exe = shutil.which(asr_cmd.split()[0].strip('"'))
                 if exe:
                     try:
@@ -511,10 +691,12 @@ def fetch_subtitle(url_or_id: str, out_dir: Path, profile_dir: Path | None = Non
                         attempts.append({"level": "asr", "result": "failed", "reason": redact(str(exc), secrets)})
                 else:
                     attempts.append({"level": "asr", "result": "unavailable", "reason": "ASR 命令不存在"})
-            else:
+            elif not used_export:
                 attempts.append({"level": "asr", "result": "unavailable", "reason": "本机未配置本地 ASR"})
-            if not asr_done:
-                attempts.append({"level": "none", "result": "marked", "reason": "无字幕：CC/AI/ASR 均不可得"})
+            else:
+                attempts.append({"level": "asr", "result": "skipped", "reason": "用户导出字幕已满足，无需 ASR"})
+            if not used_export and not asr_done:
+                attempts.append({"level": "none", "result": "marked", "reason": "无字幕：CC/AI/用户导出/ASR 均不可得"})
                 result.update(ok=True, level="none")
     except BiliCCError as exc:
         result["error"] = redact(str(exc), secrets)
@@ -648,6 +830,10 @@ def main() -> int:
     fetch.add_argument("--timeout", type=float, default=60.0)
     fetch.add_argument("--asr-cmd", help="本地 ASR 命令模板，可含 {url} {out} {bvid}")
     fetch.add_argument("--no-login", action="store_true", help="不取 cookie，验证公开可得性")
+    fetch.add_argument("--user-export",
+                       help="用户贴的 VCaption 导出字幕路径（.md/.srt，零登录兜底）；默认显式优先")
+    fetch.add_argument("--user-export-fallback", action="store_true",
+                       help="把用户导出排在 CC/AI（需登录）之后、ASR 之前（默认显式贴时最先）")
 
     login = sub.add_parser("login", help="方案A：打开专用档窗口，请使用者一次性登录 B站")
     login.add_argument("--profile-dir", required=True)
@@ -669,6 +855,8 @@ def main() -> int:
             profile_dir=Path(args.profile_dir).expanduser().resolve() if args.profile_dir else None,
             connect_port=args.connect_port, prefer=args.prefer,
             timeout=args.timeout, asr_cmd=args.asr_cmd, no_login=args.no_login,
+            user_export=args.user_export,
+            user_export_priority=not args.user_export_fallback,
         )
         emit(result)
         return 0 if result["ok"] else 1

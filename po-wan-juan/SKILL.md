@@ -67,13 +67,13 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 
 **用户每天只需一行话＋一个 zip**：「破万卷：这是今天的聊天记录」，附上当天的微信聊天导出 zip。其余拆条、去重、抽取、落盘、写日摘都是 Agent 的工作，不要让用户整理格式或填写字段。
 
-1. **原始投喂归档（当天专用文件夹）**：zip 原件存入 `inbox/YYYY-MM-DD/`（只留本机，永不进公开仓库），记录 SHA-256；安全解压到同目录 `解压/`（防 zip-slip），文字记录原样保存到 `inbox/YYYY-MM-DD.md`，附件留在 `解压/附件/`。zip 投喂用：
+1. **原始投喂归档（当天专用文件夹）＋落盘存档**：zip 原件存入 `inbox/YYYY-MM-DD/`（只留本机，永不进公开仓库），记录 SHA-256；安全解压到同目录 `解压/`（防 zip-slip），文字记录原样保存到 `inbox/YYYY-MM-DD.md`，附件留在 `解压/附件/`。zip 投喂用：
 
    ```bash
    python scripts/powanjuan.py ingest-zip --root "<使用者选定的目录>" --zip "<投喂.zip>" --date YYYY-MM-DD
    ```
 
-   它同时按消息头/时间行/裸 URL 拆条，生成 `state/items-YYYY-MM-DD.jsonl`（每行含 `id`、`type`、`carrier` 与 `url`/`text`/`path`）。纯文本投喂仍可用 `ingest --file`。脚本按 zip 与内容哈希去重，重复投喂整份跳过。
+   `--zip` 接受使用者**直接粘贴的路径**：带或不带英文/中文引号、含中文与空格都可以，脚本自动清洗校验；路径不存在、不是 zip、zip 损坏都给明确报错。ingest-zip **先落盘存档**（消息级去重＋智能重命名＋索引，见「聊天落盘存档」专节），再以**存档后的新消息文件**拆条生成 `state/items-YYYY-MM-DD.jsonl`（每行含 `id`、`type`、`carrier` 与 `url`/`text`/`path`）；全部消息重复的导出不重复拆条。`--no-archive` 可跳过本次落盘存档（回到整份文本拆条）。纯文本投喂仍可用 `ingest --file`。脚本按 zip 与内容哈希去重，重复投喂整份跳过。
 2. **先去重（批内＋跨天，硬性）**：为每条记录分配 `YYYYMMDD-###` 稳定 ID，识别文字、链接、图片、视频或用户感悟，写成 JSONL 清单（每行含 `id` 与 `url`、`text`、`path` 之一），运行：
 
    ```bash
@@ -95,6 +95,25 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 6. **不制造伪洞察**：若今天没有值得打断用户的内容，诚实输出“今天没有值得打断你的内容”，可附一个需要用户判断的问题；不编造与用户目标、职业或处境的关系。
 
 用户没有指定存放目录时，先按「启动每天破万卷」第 1 步请使用者选定；一次批量处理也可用输入目录同级的新建输出目录，并在回复里写明路径。没有数据目录时只在批次内去重，用 `validate-daily` 单独校验日摘。
+
+## 聊天落盘存档与消息级去重（v1.0.0）
+
+聊天原文只落盘到**仓库外的存档目录**，绝不进公开仓库、证据或报告；对外只写计数、文件名、时间范围、哈希前缀。源目录**只读只复制**，不移动、不删除、不改写。
+
+- **存档在哪**：解析顺序＝CLI `--archive-dir` ＞ 数据目录 `config.json` 的 `archive_dir`（`""` 或 `false`＝禁用落盘存档）＞ 每用户默认文件 `%LOCALAPPDATA%\PoWanJuan\archive-dir.txt`（仓库外，一行一个目录路径）。产品默认路径不写死在仓库代码里；`migrate-config` 会把默认文件里的目录补进 `archive_dir`。都未设置时 ingest-zip 本次不落盘存档，`archive-zip`/`archive-backfill`/`archive-index` 给明确报错。
+- **存档布局**：`原始zip/<原名>__<sha8>.zip`（原件留底）；`聊天记录/《YYYY-MM-DD HHMM~YYYY-MM-DD HHMM》.txt|.md`（智能重命名）；`附件/`（按内容 SHA-256 去重，重名不同内容加 `__sha8` 后缀）；元文件 `_消息键库.jsonl`、`_附件库.jsonl`、`_入档记录.jsonl`、`_存档索引.md`。元文件只含键哈希、时间、计数与文件名，不含聊天正文。
+- **智能重命名**：文件名取该文件**实际消息**的最早～最晚时间（不是导出时间）；同范围不同内容加 `-2`/`-3` 序号；解析不出时间的文件保留原名并标「时间未解析」；缺年份的时间按 zip 文件名日期推断（跨年回退一年）并在索引标「年份经推断」。支持 `YYYY年M月D日 HH:MM`、`YYYY-MM-DD HH:MM`、`YYYY/M/D HH:MM:SS`、`M月D日 HH:MM`、`昨天/星期X HH:MM`、裸 `HH:MM` 等时间行。
+- **消息级去重（跨导出重叠）**：消息键＝发送者规范化＋时间戳（源最细精度）＋规范化内容（去零宽字符、统一全半角空白、附件文件名尾序号规范化）＋同导出内出现序号。同内容不同时间**不算重复**；同一分钟同内容按出现序号区分。重叠导出只把**新消息**写入新文件（文件名也只覆盖新消息范围）；全重复导出标 `all duplicate` 不写文件；同 SHA-256 的 zip 标「已存在，跳过」。附件按内容哈希去重，同一图在不同导出里尾序号不同也只存一份。
+- **存档索引**：`_存档索引.md` 含文件表（覆盖起止/新增/跳过/状态）、合并后总覆盖区间、间隙 gap 与重叠 overlap 统计、最近 15 条入档记录（含「已存在，跳过」「all duplicate」）。`archive-index` 可随时重建。
+- **命令**：
+
+  ```bash
+  python scripts/powanjuan.py archive-zip --zip "<粘贴的zip路径>"            # 只存档，不拆条
+  python scripts/powanjuan.py archive-backfill --source "<来源目录>" --report "<补录报告.md>"
+  python scripts/powanjuan.py archive-index                                  # 重建索引
+  ```
+
+  `archive-backfill` 按 zip 文件名时间升序批量补录（默认 glob `*/files/*.zip`，`--pattern` 可改），报告只含计数/文件名/时间范围/哈希前缀；补录幂等，重跑零新增。`run-daily --zip` 同样接受粘贴路径并透传存档。
 
 ## 单篇轻量抽取
 
@@ -157,8 +176,9 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - **固定路线**：不走 yt-dlp cookie 解密（本机实测：Edge 独占锁、Edge/Chrome 均为 v20 应用绑定加密，离线解不开）。用 `scripts/bili_cc.py` 经 CDP 让浏览器自己解密，`Network.getCookies` 取登录 cookie，**只在进程内存使用**，随后调字幕 API。
 - **方案B（默认）＝主 Edge 调试端口**：`fetch`/`check`/`detect` 默认连 `127.0.0.1:9222`（`--connect-port` 可改，0=禁用）。Edge 需带调试端口启动：运行 `scripts/edge-debug-helper.ps1`，它先明确告知「需重启 Edge、会关闭当前所有 Edge 窗口、标签可经恢复上次会话找回」，**必须使用者确认（Y/N 或 -Force）**才只正常关闭主窗口（CloseMainWindow）并等待，超时提示手动关，绝不强杀进程；随后以同一份真实档案带 `--remote-debugging-port=9222 --restore-last-session` 重启。实测 Edge 136+ 有头模式会静默忽略默认档的调试开关，helper 自动建目录 junction（指向同一份真实档案，零复制、无需管理员）换路径表象绕过，登录态保留。可选 `-CreateShortcut` 在桌面建「Edge（破万卷调试）」快捷方式，以后用它打开 Edge（须先完全关闭 Edge）。
 - **方案A（可选兜底）＝专用档**：仅当专用档目录已存在且已登录时启用——headless 拉起该档取 cookie；未登录不启用、不新建档。一次性登录：`python scripts/bili_cc.py login --profile-dir "<数据目录>/runtime/bili-edge-profile"`，弹窗扫码后关闭。适合不想改变主 Edge 启动方式或无人值守场景。
-- **可见降级**：主端口连不上且无已登录专用档时，该条标「需B站登录/需开启Edge调试端口」，降级链继续（AI字幕→本地ASR→无字幕）；标记进抽取记录、日志与失败/待办清单（`state/failures-<date>.json` 的 `todo`），`status`/`doctor` 可见，绝不静默。开启端口/登录后重跑 run-daily 可补 CC。
-- **字幕配方**：view→cid；player/v2→subtitles[]；`lan` 非 `ai-` 前缀为 UP主 CC，`ai-` 前缀为 AI 字幕。降级链：CC → 登录态 AI 字幕 → 本地 ASR（若可用，`--asr-cmd`）→ 标「无字幕」；每条视频的结果与日志写明用了哪一级，绝不静默失败。
+- **可见降级**：主端口连不上且无已登录专用档时，该条标「需B站登录/需开启Edge调试端口」，降级链继续（AI字幕→用户导出兜底→本地ASR→无字幕）；标记进抽取记录、日志与失败/待办清单（`state/failures-<date>.json` 的 `todo`），`status`/`doctor` 可见，绝不静默。开启端口/登录后重跑 run-daily 可补 CC。
+- **字幕配方**：view→cid；player/v2→subtitles[]（`need_login_subtitle` 会透出到 attempts，匿名探测可见）；`lan` 非 `ai-` 前缀为 UP主 CC，`ai-` 前缀为 AI 字幕。降级链：CC → 登录态 AI 字幕 → 用户导出兜底（若配置）→ 本地 ASR（若可用，`--asr-cmd`）→ 标「无字幕」；每条视频的结果与日志写明用了哪一级，绝不静默失败。
+- **用户导出字幕（VCaption/SRT，零登录输入源）**：使用者用浏览器扩展（如 VCaption）导出的 `.md`/`.srt` 字幕文件可直接贴路径给 `fetch --user-export "<文件路径>"`。**显式贴时最优先**：不取 cookie、不依赖登录与调试端口，离线可用（匿名 view API 不可用时用导出文件自带标题）。`--user-export-fallback` 把它排到 CC/AI（需登录）之后、本地 ASR 之前作兜底；也可在 `config.json` 的 `bili.user_exports` 里按 BV 号映射导出文件路径，run-daily 自动走兜底位。支持 VCaption md（`MM:SS`/`HH:MM:SS` 时间戳行＋章节标题）与标准 SRT；格式不识别、扩展名不支持都给明确报错，不静默丢弃。结果标 `subtitle_source=用户导出(VCaption/SRT)`，与 CC/AI 来源可区分。
 - **安全不变量**：cookie 值绝不写入任何文件、日志、仓库或对话；输出只含登录与否、来源与字幕统计；异常文本按已知 cookie 值脱敏。浏览器自身的加密存储是浏览器登录的固有行为，工具不读取、不导出。
 - **自检**：`bili_cc.py detect` 识别 Edge/Chrome 锁库与 v20 加密并给明确提示；`bili_cc.py check` 只报登录态有无；`powanjuan.py doctor` 汇总 Python/yt-dlp/浏览器/登录态/上次运行/失败清单。
 
@@ -170,17 +190,20 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - `start-daily` / `stop-daily`：记录选择加入与退出每日循环；只写本地配置，不创建系统任务、不删除数据。
 - `confirm-profile`：在用户明确确认后标记档案可用。
 - `ingest`：原样追加一份文字记录，按内容哈希去重。
-- `ingest-zip`：归档每日投喂 zip 到当天专用文件夹、安全解压、文字原样落盘并拆条生成 `state/items-<date>.jsonl`；按 zip SHA-256 跳过重复投喂。
+- `ingest-zip`：先落盘存档（消息级去重、智能重命名、索引），再归档每日投喂 zip 到当天专用文件夹、安全解压、以存档新消息文件拆条生成 `state/items-<date>.jsonl`；按 zip SHA-256 跳过重复投喂；`--zip` 接受直接粘贴的路径（带/不带引号），`--no-archive` 跳过本次落盘存档。
+- `archive-zip` / `archive-backfill` / `archive-index`（v1.0.0）：单个 zip 只存档不拆条／按时间顺序批量补录（可写只含计数与哈希前缀的补录报告）／重建存档索引；源目录只读只复制，存档在仓库外。
 - `dedupe-items`：条目级去重（批内＋跨天），默认只检查不写入，`--root` 比对历史、`--commit` 才记录。
 - `validate-daily`：校验日摘字数（第一个独立 `---` 前非空白字符 ≤400）；只校字数，不强制固定小节。
 - `week`、`status`：ISO 周计算与状态检查（含每日循环状态、上次运行、失败清单与当天抽取数）。
-- `run-daily`（v1.0.0）：每日流水线一键执行；幂等、跨天去重、单条失败隔离、断点续跑、单条超时与总预算、可读日志。
+- `run-daily`（v1.0.0）：每日流水线一键执行；幂等、跨天去重、单条失败隔离、断点续跑、单条超时与总预算、可读日志；`--zip` 接受粘贴路径，落盘存档透传（`--archive-dir`/`--no-archive`）。
 - `doctor`（v1.0.0）：自检 Python、yt-dlp、浏览器锁库/加密、B站登录态，并显示上次运行与失败清单；`--skip-browser` 可跳过浏览器检测。
-- `migrate-config`（v1.0.0）：补齐 v1.0.0 配置字段（version/feed_format/daily_loop/bili），不覆盖已有值。
+- `migrate-config`（v1.0.0）：补齐 v1.0.0 配置字段（version/feed_format/daily_loop/bili/archive_dir），不覆盖已有值。
 
 `scripts/fetch_article.py`（标准库）：抓取公众号/网页 HTML，提取标题、正文文本与图片链接，`--images` 可下载前若干张图供宿主识图；网络失败如实返回，不假装读过。
 
-`scripts/bili_cc.py`（v1.0.0，标准库）：B站 CC/AI 字幕取数（CDP 内存取 cookie，见上文专节）；子命令 `fetch`/`login`/`check`/`detect`，默认连主 Edge 调试端口 9222。
+`scripts/bili_cc.py`（v1.0.0，标准库）：B站 CC/AI 字幕取数（CDP 内存取 cookie，见上文专节）；子命令 `fetch`/`login`/`check`/`detect`，默认连主 Edge 调试端口 9222；`fetch --user-export` 支持 VCaption/SRT 导出字幕零登录输入（显式贴优先，`--user-export-fallback` 作兜底）。
+
+`scripts/chat_archive.py`（v1.0.0，标准库）：聊天落盘存档模块（路径清洗校验、时间解析、消息级去重、智能重命名、附件哈希去重、索引与补录）；由 powanjuan.py 调用，也可独立 import。
 
 `scripts/edge-debug-helper.ps1`（v1.0.0，另有 `.cmd` 双击入口）：主 Edge 调试端口一键助手；探测 9222→确认重启→junction 绕过默认档限制→带参重启→轮询端口如实报告；`-CheckOnly` 只探测、`-CreateShortcut` 建桌面快捷方式、`-WhatIf` 干跑、`-Force` 免交互确认。
 

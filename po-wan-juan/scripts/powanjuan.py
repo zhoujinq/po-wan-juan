@@ -91,6 +91,7 @@ def command_init(args: argparse.Namespace) -> int:
                 "daily_reminder": "22:00",
                 "weekly_review": "Sunday 22:15",
                 "feed_format": "zip",
+                "archive_dir": None,
                 "daily_loop": {
                     "enabled": False,
                     "started_at": None,
@@ -281,7 +282,11 @@ URL_RE = re.compile(r"https?://[^\s\]\)<>\"'，。；、]+")
 MSG_HEADER_RE = re.compile(r"^\*\*(?P<sender>.+?)\*\*\s*·\s*(?P<time>.+?)\s*$")
 REL_TIME_RE = re.compile(
     r"^(?:(?:昨天|前天|今天|明天)\s*\d{1,2}:\d{2}|(?:昨天|前天|今天|明天)"
-    r"|\d{4}-\d{2}-\d{2}(?:\s+\d{1,2}:\d{2})?|星期[一二三四五六日天](?:\s*\d{1,2}:\d{2})?|\d{1,2}:\d{2})$"
+    r"|\d{4}-\d{2}-\d{2}(?:\s+\d{1,2}:\d{2})?|星期[一二三四五六日天](?:\s*\d{1,2}:\d{2})?"
+    r"|\d{4}年\d{1,2}月\d{1,2}日\s+\d{1,2}:\d{2}(?::\d{2})?"
+    r"|\d{4}/\d{1,2}/\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?"
+    r"|\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2}(?::\d{2})?"
+    r"|\d{1,2}:\d{2})$"
 )
 LINK_LINE_RE = re.compile(r"^\[链接\]\s*(?P<title>.*?)\s*(?P<url>https?://\S+)\s*$")
 IMG_MARK_RE = re.compile(r"^\[图片\]\s*(?P<name>.+?)\s*$")
@@ -333,9 +338,24 @@ def parse_messages(text: str, source_file: str) -> list[dict]:
     去掉 URL 与标记后仍有文字则另成一条随笔。混合消息因此拆为链接＋随笔。
     """
     text = FRONTMATTER_RE.sub("", text, count=1)
+    lines = text.splitlines()
+    # 真实微信导出 txt 为「发送者行＋时间行＋体」块：时间行前紧邻的独立行是发送者
+    # 元信息（前一行空/文件头），不进消息正文，避免污染随笔与去重键。
+    sender_indices: set[int] = set()
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not REL_TIME_RE.match(stripped) or MSG_HEADER_RE.match(stripped):
+            continue
+        if index > 0 and lines[index - 1].strip() and (index - 2 < 0 or not lines[index - 2].strip()):
+            prev = lines[index - 1].strip()
+            if (not REL_TIME_RE.match(prev) and not MSG_HEADER_RE.match(prev)
+                    and not URL_RE.fullmatch(prev) and not prev.startswith(("#", ">"))):
+                sender_indices.add(index - 1)
     messages: list[dict] = []
     current: dict | None = None
-    for line in text.splitlines():
+    for index, line in enumerate(lines):
+        if index in sender_indices:
+            continue
         stripped = line.strip()
         if not stripped or stripped.startswith("#") or stripped.startswith(">"):
             continue
@@ -411,19 +431,33 @@ def parse_messages(text: str, source_file: str) -> list[dict]:
 
 
 def command_ingest_zip(args: argparse.Namespace) -> int:
-    """归档每日投喂 zip 到当天专用文件夹，安全解压、文字原样落盘并拆条生成清单。"""
+    """归档每日投喂 zip：先落盘存档（消息级去重），再安全解压、以存档新消息文件拆条。
+
+    第3轮 t44u/t46u：--zip 接受用户直接粘贴的路径（带/不带引号、含中文空格）；
+    存档默认在仓库外的落盘存档目录（config.archive_dir 可改，""=禁用）；
+    源路径只读。存档后的新消息文件作为拆条与 run-daily 的输入。
+    """
     root = root_path(args.root)
     if not (root / "config.json").exists():
         raise FileNotFoundError("数据目录尚未初始化，请先执行 init。")
-    zip_path = Path(args.zip).expanduser().resolve()
-    if not zip_path.is_file():
-        raise FileNotFoundError(f"找不到投喂 zip：{zip_path}")
+    ca = load_sibling("chat_archive")
+    zip_path = ca.clean_input_path(args.zip)
+    ca.validate_zip_path(zip_path)
     day = parse_day(args.date, root)
+    config = load_config(root)
+    archive_dir = resolve_archive_dir(config, args, ca)
     data = zip_path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
+
+    archive_result = None
+    if archive_dir is not None:
+        archive_result = ca.ingest_zip(zip_path, archive_dir, fallback_day=day)
+
     log_file = root / "state" / "ingest-log.jsonl"
     if any(entry.get("kind") == "zip" and entry.get("sha256") == digest for entry in read_jsonl(log_file)):
-        emit({"ok": True, "duplicate": True, "sha256": digest, "message": "相同 zip 已归档，本次跳过。"})
+        emit({"ok": True, "duplicate": True, "sha256": digest,
+              "message": "相同 zip 已归档，本次跳过。",
+              "archive": archive_summary(archive_result)})
         return 0
 
     day_dir = root / "inbox" / day.isoformat()
@@ -453,15 +487,25 @@ def command_ingest_zip(args: argparse.Namespace) -> int:
     seq = len(existing_items)
     new_items: list[dict] = []
     text_files: list[str] = []
+    arch_by_member = {f["member"]: f for f in (archive_result or {}).get("files", [])}
     text_paths = sorted(
         path for path in extract_dir.rglob("*")
         if path.is_file() and path.suffix.lower() in TEXT_SUFFIXES
     )
     for path in text_paths:
-        raw = path.read_text(encoding="utf-8-sig")
         rel = path.relative_to(extract_dir).as_posix()
+        entry = arch_by_member.get(rel)
+        if entry and entry.get("status") == "all duplicate":
+            continue  # 全部消息已存档：不重复拆条
+        if entry and entry.get("archived_path"):
+            # 以存档后的（仅新消息）文件为输入
+            raw = Path(entry["archived_path"]).read_text(encoding="utf-8-sig")
+            origin = entry["archived_path"]
+        else:
+            raw = path.read_text(encoding="utf-8-sig")
+            origin = str(path)
         text_files.append(rel)
-        append_raw_record(root, day, raw, origin=str(path))
+        append_raw_record(root, day, raw, origin=origin)
         for item in parse_messages(raw, rel):
             seq += 1
             item["id"] = f"{day.strftime('%Y%m%d')}-{seq:03d}"
@@ -502,10 +546,88 @@ def command_ingest_zip(args: argparse.Namespace) -> int:
         "text_files": text_files,
         "items_file": str(items_file),
         "item_count": len(new_items),
+        "archive": archive_summary(archive_result),
     }
     with log_file.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(event, ensure_ascii=False) + "\n")
     emit({"ok": True, "duplicate": False, **event})
+    return 0
+
+
+def resolve_archive_dir(config: dict, args: argparse.Namespace, ca) -> Path | None:
+    """存档目录解析：CLI 覆盖 > config.archive_dir > 每用户默认文件；""/false=禁用。
+
+    产品默认路径不写死在仓库（隐私边界）；本机默认记录在
+    %LOCALAPPDATA%\\PoWanJuan\\archive-dir.txt（仓库外）。都未设置→本次不落盘存档。
+    """
+    override = getattr(args, "archive_dir", None)
+    if override:
+        return Path(override).expanduser().resolve()
+    if getattr(args, "no_archive", False):
+        return None
+    value = config.get("archive_dir", None)
+    if value == "" or value is False:
+        return None
+    if value:
+        return Path(str(value)).expanduser().resolve()
+    return ca.default_archive_dir()
+
+
+def archive_summary(archive_result: dict | None) -> dict | None:
+    """入档结果摘要：只含计数、文件名、时间范围、哈希前缀，不含聊天正文。"""
+    if not archive_result:
+        return None
+    return {
+        "result": archive_result.get("result"),
+        "new_messages": archive_result.get("new_messages", 0),
+        "duplicate_messages": archive_result.get("duplicate_messages", 0),
+        "files": [
+            {"name": f.get("name"), "status": f.get("status"),
+             "min": f.get("min"), "max": f.get("max"),
+             "new": f.get("new", 0), "dup": f.get("dup", 0)}
+            for f in archive_result.get("files", [])
+        ],
+        "attachments": archive_result.get("attachments", {}),
+        "zip_sha_prefix": (archive_result.get("zip_sha256") or "")[:12],
+    }
+
+
+def command_archive_zip(args: argparse.Namespace) -> int:
+    """只把单个聊天 zip 落盘存档（消息级去重），不需要数据目录。源只读。"""
+    ca = load_sibling("chat_archive")
+    zip_path = ca.clean_input_path(args.zip)
+    ca.validate_zip_path(zip_path)
+    archive_dir = ca.require_archive_dir(args.archive_dir)
+    day = date.fromisoformat(args.date) if args.date else None
+    record = ca.ingest_zip(zip_path, archive_dir, fallback_day=day)
+    emit({"ok": True, "archive_dir": str(archive_dir), **archive_summary(record),
+          "index": str(archive_dir / "_存档索引.md")})
+    return 0
+
+
+def command_archive_backfill(args: argparse.Namespace) -> int:
+    """按时间顺序批量补录 zip（消息级去重）；报告只写计数/文件名/时间范围/哈希前缀。"""
+    ca = load_sibling("chat_archive")
+    source = Path(args.source).expanduser().resolve()
+    if not source.is_dir():
+        raise FileNotFoundError(f"补录来源目录不存在：{source}")
+    zips = [p for p in source.glob(args.pattern) if p.is_file() and p.suffix.lower() == ".zip"]
+    if not zips:
+        raise ValueError(f"来源目录下没有匹配 {args.pattern} 的 zip：{source}")
+    archive_dir = ca.require_archive_dir(args.archive_dir)
+    report = Path(args.report).expanduser().resolve() if args.report else None
+    summary = ca.backfill(zips, archive_dir, report_md=report)
+    emit(summary)
+    return 0
+
+
+def command_archive_index(args: argparse.Namespace) -> int:
+    """重建存档索引（修复/查看用）。"""
+    ca = load_sibling("chat_archive")
+    archive_dir = ca.require_archive_dir(args.archive_dir)
+    if not archive_dir.is_dir():
+        raise FileNotFoundError(f"存档目录不存在：{archive_dir}")
+    emit({"ok": True, **ca.rebuild_index(archive_dir)})
     return 0
 
 
@@ -768,8 +890,8 @@ def write_extract(root: Path, day: date, item: dict, payload: dict) -> Path:
         "limits": payload.get("limits", ""),
         "extracted_at": datetime.now(timezone.utc).isoformat(),
     }
-    for key in ("subtitle_level", "subtitle_lan", "subtitle_chars", "first_id", "error",
-                "needs_action", "login_path"):
+    for key in ("subtitle_level", "subtitle_lan", "subtitle_chars", "subtitle_source",
+                "first_id", "error", "needs_action", "login_path"):
         if key in payload:
             record[key] = payload[key]
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -804,10 +926,18 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
         if carrier == "B站视频":
             bili = bili_settings(root, config)
             profile = Path(bili["profile_dir"]) if bili.get("profile_dir") else None
+            # 第3轮 A5：用户导出字幕（VCaption .md/.srt）作零登录兜底，
+            # 降级链排在 CC/AI（需登录）之后、ASR 之前；config.bili.user_exports 按 BV 号映射路径。
+            user_export = None
+            exports = bili.get("user_exports") or {}
+            bv_match = re.search(r"BV[0-9A-Za-z]{10}", url)
+            if bv_match and bv_match.group(0) in exports:
+                user_export = exports[bv_match.group(0)]
             result = bc.fetch_subtitle(
                 url, evidence_dir, profile_dir=profile,
                 connect_port=bili.get("connect_port"), prefer=bili.get("prefer", "cc"),
                 timeout=item_timeout,
+                user_export=user_export, user_export_priority=False,
             )
             level = result.get("level", "none")
             if not result.get("ok"):
@@ -818,6 +948,7 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
             status = {
                 "cc": "全文已读（UP主CC字幕）",
                 "ai": "全文已读（AI字幕）",
+                "user-export": "全文已读（用户导出字幕）",
                 "asr": "全文已读（本地转写）",
                 "none": "未读声音/未读全文（无字幕）",
             }[level]
@@ -839,6 +970,7 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                 "limits": limits,
                 "subtitle_level": level, "subtitle_lan": result.get("lan"),
                 "subtitle_chars": result.get("chars", 0),
+                "subtitle_source": result.get("subtitle_source"),
                 "needs_action": needs, "login_path": result.get("login_path"),
             }
         if carrier == "视频号":
@@ -933,15 +1065,26 @@ def command_run_daily(args: argparse.Namespace) -> int:
         state_file.parent.mkdir(parents=True, exist_ok=True)
         state_file.write_text(json.dumps(run_state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
-    # ① 投喂归档（幂等：同 zip 重跑只报 duplicate）
+    # ① 投喂归档（幂等：同 zip 重跑只报 duplicate；第3轮起先落盘存档＋消息级去重）
     if args.zip:
-        code, ingest = call_captured(command_ingest_zip, root=str(root), zip=args.zip, date=day.isoformat())
+        code, ingest = call_captured(
+            command_ingest_zip, root=str(root), zip=args.zip, date=day.isoformat(),
+            archive_dir=getattr(args, "archive_dir", None),
+            no_archive=getattr(args, "no_archive", False),
+        )
         if code != 0:
             logger.log(f"步骤① ingest-zip 失败：{ingest.get('error')}")
             emit({"ok": False, "error": ingest.get("error"), "log": str(logger.path)})
             logger.close()
             return 1
         logger.log(f"步骤① ingest-zip：duplicate={ingest.get('duplicate')} sha256={ingest.get('sha256', '')[:12]}…")
+        arch = ingest.get("archive")
+        if arch:
+            logger.log(
+                f"步骤① 落盘存档：{arch['result']}；新增消息 {arch['new_messages']}；"
+                f"重复跳过 {arch['duplicate_messages']}；附件新/重 "
+                f"{arch['attachments'].get('new', 0)}/{arch['attachments'].get('dup', 0)}"
+            )
 
     # ② 条目清单
     items_file = root / "state" / f"items-{day.isoformat()}.jsonl"
@@ -1172,6 +1315,14 @@ def command_migrate_config(args: argparse.Namespace) -> int:
         # 第2轮 t43u：方案B（主 Edge CDP 9222）为默认；null 视为未设置，补默认值
         config["bili"]["connect_port"] = 9222
         added.append("bili.connect_port")
+    if "archive_dir" not in config:
+        # 第3轮 t44u：落盘存档目录（仓库外）。默认取每用户默认文件（仓库外），
+        # 或 --archive-dir 显式指定；都没有则保持缺失（本次不落盘存档）。
+        ca = load_sibling("chat_archive")
+        value = getattr(args, "archive_dir", None) or ca.default_archive_dir()
+        if value is not None:
+            config["archive_dir"] = str(value)
+            added.append("archive_dir")
     save_config(root, config)
     emit({"ok": True, "version": VERSION, "added": added, "config": str(root / "config.json")})
     return 0
@@ -1214,10 +1365,13 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--text")
     ingest.set_defaults(func=command_ingest)
 
-    ingest_zip = sub.add_parser("ingest-zip", help="归档并安全解压每日投喂 zip，拆条生成条目清单")
+    ingest_zip = sub.add_parser("ingest-zip", help="归档并安全解压每日投喂 zip；先落盘存档（消息级去重），以存档新消息文件拆条")
     ingest_zip.add_argument("--root", required=True)
-    ingest_zip.add_argument("--zip", required=True, help="每日微信聊天导出 zip 的路径")
+    ingest_zip.add_argument("--zip", required=True,
+                            help="每日微信聊天导出 zip 的路径；可直接粘贴（带/不带引号、含中文空格均可）")
     ingest_zip.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    ingest_zip.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir 与产品默认）")
+    ingest_zip.add_argument("--no-archive", action="store_true", help="本次禁用落盘存档（仅走数据目录归档）")
     ingest_zip.set_defaults(func=command_ingest_zip)
 
     dedupe = sub.add_parser("dedupe-items", help="按链接、文字或附件路径做条目级去重")
@@ -1241,13 +1395,32 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
     status.set_defaults(func=command_status)
 
-    run_daily = sub.add_parser("run-daily", help="每日流水线：归档→去重→逐条抽取→日摘草稿（幂等、可续跑、失败隔离、有预算）")
+    run_daily = sub.add_parser("run-daily", help="每日流水线：存档→归档→去重→逐条抽取→日摘草稿（幂等、可续跑、失败隔离、有预算）")
     run_daily.add_argument("--root", required=True)
-    run_daily.add_argument("--zip", help="当天投喂 zip；已归档的同 zip 重跑只报 duplicate")
+    run_daily.add_argument("--zip", help="当天投喂 zip；可直接粘贴路径（带/不带引号）；已归档的同 zip 重跑只报 duplicate")
     run_daily.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
     run_daily.add_argument("--budget", type=float, default=DEFAULT_BUDGET_SECONDS, help="本次运行总预算（秒），默认 1800")
     run_daily.add_argument("--item-timeout", type=float, default=DEFAULT_ITEM_TIMEOUT, help="单条抽取超时（秒），默认 90")
+    run_daily.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir 与产品默认）")
+    run_daily.add_argument("--no-archive", action="store_true", help="本次禁用落盘存档")
     run_daily.set_defaults(func=command_run_daily)
+
+    archive_zip = sub.add_parser("archive-zip", help="只把单个聊天 zip 落盘存档（消息级去重、智能重命名、索引），源只读")
+    archive_zip.add_argument("--zip", required=True, help="聊天 zip 路径；可直接粘贴（带/不带引号）")
+    archive_zip.add_argument("--archive-dir", help="存档目录，默认产品默认目录")
+    archive_zip.add_argument("--date", help="YYYY-MM-DD，相对时间/缺年份的锚定日（默认今天；zip 文件名含日期时优先）")
+    archive_zip.set_defaults(func=command_archive_zip)
+
+    backfill = sub.add_parser("archive-backfill", help="按时间顺序批量补录 zip（消息级去重），可写补录报告（只含计数/文件名/时间范围/哈希前缀）")
+    backfill.add_argument("--source", required=True, help="来源目录（只读，仅复制）")
+    backfill.add_argument("--pattern", default="*/files/*.zip", help="相对来源目录的 glob，默认 */files/*.zip")
+    backfill.add_argument("--archive-dir", help="存档目录，默认产品默认目录")
+    backfill.add_argument("--report", help="补录报告 .md 输出路径")
+    backfill.set_defaults(func=command_archive_backfill)
+
+    archive_index = sub.add_parser("archive-index", help="重建存档索引 _存档索引.md（合并覆盖/gap/overlap）")
+    archive_index.add_argument("--archive-dir", help="存档目录，默认产品默认目录")
+    archive_index.set_defaults(func=command_archive_index)
 
     doctor = sub.add_parser("doctor", help="自检：Python/yt-dlp/浏览器锁库与加密/B站登录态/上次运行/失败清单")
     doctor.add_argument("--root", required=True)
@@ -1256,6 +1429,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     migrate = sub.add_parser("migrate-config", help="补齐 v1.0.0 配置字段（不覆盖已有值）")
     migrate.add_argument("--root", required=True)
+    migrate.add_argument("--archive-dir", help="落盘存档目录（写入 config.archive_dir；缺省取每用户默认文件）")
     migrate.set_defaults(func=command_migrate_config)
     return parser
 

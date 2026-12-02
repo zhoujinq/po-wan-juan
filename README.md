@@ -19,6 +19,8 @@
 - **v1.0.0 健壮流水线**：`run-daily` 一键跑完归档→去重→逐条抽取→日摘草稿→校验；幂等重跑、跨天去重、单条失败隔离（失败清单可见）、中断可续、单条超时与总预算、每次运行一份可读日志。
 - **v1.0.0 B站 CC 字幕**：优先 UP主上传的 CC，其次登录态 AI 字幕，再本地转写（若可用），都没有就标「无字幕」，每条写明用了哪一级。登录态默认经主 Edge 调试端口（9222）以 CDP 只在内存读取，cookie 绝不落盘、不入日志、不入仓库；端口未开且无已登录专用档时该条标「需B站登录/需开启Edge调试端口」，降级链继续、待办清单可见，绝不静默。
 - **v1.0.0 自检**：`doctor` 检查 Python、yt-dlp、浏览器锁库/加密与 B站登录态，并显示上次运行与失败清单。
+- **v1.0.0 聊天落盘存档（第3轮）**：zip 路径直接粘贴给 `ingest-zip`（带/不带引号、含中文空格都行）；先落盘存档到仓库外（原始 zip 留底、聊天记录按实际消息时间范围智能重命名、附件按内容哈希去重、`_存档索引.md` 看合并覆盖/gap/overlap），再只以新消息拆条。重叠导出消息级去重：同内容不同时间不算重复；`archive-backfill` 批量补录旧导出幂等零新增；源目录只读只复制。聊天原文绝不进仓库/证据/报告。
+- **v1.0.0 VCaption/SRT 导出字幕（第3轮，零登录）**：没有 B站登录态时，把浏览器扩展导出的 `.md`/`.srt` 字幕贴给 `bili_cc.py fetch --user-export` 即可离线取字幕（显式贴最优先、不取 cookie）；`--user-export-fallback` 或 `config.bili.user_exports` 按 BV 映射作 CC/AI 之后、ASR 之前的兜底。
 
 ## 获取与开始
 
@@ -50,7 +52,8 @@ python po-wan-juan/scripts/powanjuan.py stop-daily --root "<数据目录>"
 - `dedupe-items`：条目清单是 JSONL（每行含 `id` 以及 `url`、`text`、`path` 之一）；默认只检查不写入，加 `--root` 与历史批次（跨天）比对，`--commit` 才记录。
 - `run-daily`：每日流水线；`--budget` 总预算秒数（默认 1800）、`--item-timeout` 单条超时（默认 90）。重跑同一命令即续跑：已完成跳过、失败重试、pending 补做。
 - `doctor`：依赖与登录态自检；`--skip-browser` 跳过浏览器检测。
-- `migrate-config`：旧数据目录升级到 v1.0.0 时补齐配置字段，不覆盖已有值。
+- `migrate-config`：旧数据目录升级到 v1.0.0 时补齐配置字段（含第3轮 `archive_dir`），不覆盖已有值。
+- `archive-zip` / `archive-backfill` / `archive-index`（第3轮）：单个 zip 只存档不拆条／按文件名时间升序批量补录（`--source` 只读，`--report` 报告只含计数/文件名/时间范围/哈希前缀）／重建存档索引。存档目录解析：`--archive-dir` ＞ `config.archive_dir`（`""`=禁用）＞ 每用户默认文件 `%LOCALAPPDATA%\PoWanJuan\archive-dir.txt`。
 - `validate-daily`：校验第一个独立 `---` 前非空白字符 ≤400；只校字数，不强制固定小节。
 
 Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有使用者明确确认后才安装；`-ShowReminder` 预览弹窗，`-PrintPrompt` 只打印投喂提示词，`-PortCheckOnly` 只输出调试端口探测 JSON，`-PrintMessage` 打印完整提醒文案，`-Uninstall` 移除提醒且不删除个人数据。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时提醒文案明示「今天 B站 CC 因 Edge 未开调试端口而降级，运行 edge-debug-helper.ps1」，其余流程照常。
@@ -105,7 +108,15 @@ python po-wan-juan/scripts/bili_cc.py login --profile-dir "<数据目录>/runtim
 
 在弹出窗口扫码登录 B站后关闭。此后主端口连不上时，工具自动 headless 拉起该专用档兜底取登录态；**仅当该档已存在且已登录才启用**，未登录不启用、不新建档。配置项 `bili.profile_dir` 指向它即可。
 
-**降级与提醒**：主端口未开且无已登录专用档时，该条视频标「需B站登录/需开启Edge调试端口」，降级链继续（AI字幕→本地ASR→无字幕），标记写入抽取记录、运行日志与 `state/failures-<日期>.json` 的 `todo` 待办清单，`status`/`doctor` 可见；22:00 提醒文案也会明示降级与助手路径。开启端口/登录后重跑 `run-daily` 即可补 CC。
+**降级与提醒**：主端口未开且无已登录专用档时，该条视频标「需B站登录/需开启Edge调试端口」，降级链继续（AI字幕→用户导出兜底→本地ASR→无字幕），标记写入抽取记录、运行日志与 `state/failures-<日期>.json` 的 `todo` 待办清单，`status`/`doctor` 可见；22:00 提醒文案也会明示降级与助手路径。开启端口/登录后重跑 `run-daily` 即可补 CC。
+
+**零登录输入源：VCaption/SRT 用户导出（第3轮）**：不想开调试端口/登录时，可用浏览器扩展（如 VCaption）导出字幕文件，直接贴路径：
+
+```bash
+python po-wan-juan/scripts/bili_cc.py fetch --url "<BV号或链接>" --out "<证据目录>" --user-export "<导出.md或.srt>"
+```
+
+显式贴时**最优先且不取 cookie**（离线可用；匿名 view API 不可用时用导出文件自带标题）。加 `--user-export-fallback` 则排在 CC/AI（需登录）之后、本地 ASR 之前；也可在数据目录 `config.json` 的 `bili.user_exports` 按 BV 号映射导出路径，`run-daily` 自动走兜底位。支持 VCaption md（`MM:SS`/`HH:MM:SS` 时间戳＋章节标题）与标准 SRT；格式不识别、扩展名不支持给明确报错。结果标 `subtitle_source=用户导出(VCaption/SRT)`；导出字幕多为 AI 轨（含语气词），引用时如实标注来源级别。
 
 **排障**：
 
@@ -129,7 +140,7 @@ python po-wan-juan/scripts/bili_cc.py login --profile-dir "<数据目录>/runtim
 python -m unittest discover -s tests -v
 ```
 
-测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例。
+测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例；第3轮新增聊天落盘存档 38 例（粘贴路径清洗/智能重命名/消息级去重/附件哈希去重/索引合并覆盖/补录幂等/源只读/防 zip-slip/run-daily 衔接）与 VCaption/SRT 导出 9 例（解析/显式优先零登录/兜底位/格式报错/need_login_subtitle 透出），全量 136 项。
 
 ## 项目结构
 

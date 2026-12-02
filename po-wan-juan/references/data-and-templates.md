@@ -109,11 +109,29 @@
     "reminder_channel": null
   },
   "profile_confirmed": false,
-  "profile_confirmed_at": null
+  "profile_confirmed_at": null,
+  "archive_dir": null
 }
 ```
 
-时区应是用户真实 IANA 时区；不知道时使用 `local`，不要猜测。`daily_loop.enabled` 只由 `start-daily` / `stop-daily` 改写，代表用户明确的选择加入；`reminder_channel` 只是意向记录（host / windows-native / none），不代表提醒已安装。
+时区应是用户真实 IANA 时区；不知道时使用 `local`，不要猜测。`daily_loop.enabled` 只由 `start-daily` / `stop-daily` 改写，代表用户明确的选择加入；`reminder_channel` 只是意向记录（host / windows-native / none），不代表提醒已安装。`archive_dir`（第3轮）是聊天落盘存档目录（仓库外）：`null`/缺失＝读每用户默认文件 `%LOCALAPPDATA%\PoWanJuan\archive-dir.txt`；`""` 或 `false`＝禁用落盘存档；`migrate-config` 会把默认文件里的目录补进来。B站用户导出兜底可另配 `bili.user_exports`（BV 号→导出文件路径映射）。
+
+## 聊天落盘存档目录（第3轮，仓库外）
+
+```text
+<存档目录>/                     # config.archive_dir 或每用户默认文件指定；绝不进公开仓库
+├── 原始zip/<原名>__<sha8>.zip  # 原件留底
+├── 聊天记录/《YYYY-MM-DD HHMM~YYYY-MM-DD HHMM》.txt|.md
+│                               # 智能重命名：实际消息最早～最晚时间；同范围异内容 -2/-3；
+│                               # 未解析保留原名标「时间未解析」；缺年份按zip名推断并标注
+├── 附件/                       # 内容 SHA-256 去重；重名不同内容加 __sha8
+├── _消息键库.jsonl             # {k键哈希,t时间,n出现序号,z来源zip}；不含正文
+├── _附件库.jsonl               # {h哈希,name,z,at}
+├── _入档记录.jsonl             # 每次入档的计数/文件名/时间范围/哈希前缀
+└── _存档索引.md                # 文件表＋合并覆盖/gap/overlap＋最近15条入档记录
+```
+
+消息级去重键＝发送者规范化＋时间戳（源最细精度）＋规范化内容（去零宽、统一全半角空白、附件尾序号规范化）＋同导出出现序号；同内容不同时间不算重复。重叠导出只写新消息（文件名只覆盖新消息范围）；全重复标 `all duplicate`；同 zip SHA-256 标「已存在，跳过」。源目录只读只复制。
 
 ## 投喂 zip 与档案层
 

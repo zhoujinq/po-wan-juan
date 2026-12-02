@@ -98,9 +98,18 @@ class ReminderPromptTests(unittest.TestCase):
         completed = self._run("-PrintMessage", "-Port", str(port))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("今天 B站 CC 因 Edge 未开调试端口而降级", completed.stdout)
-        self.assertIn("edge-debug-helper.ps1", completed.stdout)
+        # 第5轮 t53u 新措辞：先关启动增强/后台两项，再双击 .cmd 输 Y；路径为 skill 相对写法
+        self.assertIn("edge://settings/system", completed.stdout)
+        self.assertIn("启动增强", completed.stdout)
+        self.assertIn("关闭 Edge 后继续运行后台扩展和应用", completed.stdout)
+        self.assertIn("edge-debug-helper.cmd", completed.stdout)
+        self.assertIn("输入 Y", completed.stdout)
+        self.assertIn("会重启 Edge，标签可恢复", completed.stdout)
         self.assertIn("其余流程照常", completed.stdout)
         self.assertIn("破万卷：这是今天的聊天记录", completed.stdout)
+        self.assertIn("也可以直接把 zip 的路径贴给 Agent", completed.stdout)
+        # 不写个人绝对路径进文案
+        self.assertNotIn("C:\\Users\\", completed.stdout)
 
     def test_print_message_no_degrade_when_port_open(self):
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -120,6 +129,8 @@ class ReminderPromptTests(unittest.TestCase):
             completed = self._run("-PrintMessage", "-Port", str(server.server_address[1]))
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertNotIn("【B站字幕降级】", completed.stdout)
+            # 主文案新措辞与端口无关，始终在场
+            self.assertIn("也可以直接把 zip 的路径贴给 Agent", completed.stdout)
         finally:
             server.shutdown()
             server.server_close()

@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -369,7 +370,10 @@ def parse_messages(text: str, source_file: str) -> list[dict]:
             messages.append(current)
             continue
         if URL_RE.fullmatch(stripped):
-            current = {"time": None, "lines": [stripped]}
+            # 第5轮 t53u：整行裸 URL 沿用所在消息块的时间（真实导出里 URL 常独占一行，
+            # 属于上方时间行的消息）；无上下文时仍为 None。daily-summary 按时间范围计数依赖此值。
+            carried_time = current.get("time") if current else None
+            current = {"time": carried_time, "lines": [stripped]}
             messages.append(current)
             continue
         if current is None:
@@ -765,21 +769,58 @@ def command_week(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---- 第5轮 t53u：日报新格式（正文≤400放最前，非正文信息在分隔线之后） ----
+
+DAILY_SUMMARY_HEADING_RE = re.compile(r"^##\s*今日摘要\s*$")
+DAILY_SEPARATOR_RE = re.compile(r"^---\s*$")
+NON_BODY_HEADING = "## 以下为非正文信息（统计 / 降级 / 来源 / 路径）"
+
+
+def split_daily_body(text: str) -> tuple[str, str]:
+    """返回（计入字数的正文, 格式标记）。
+
+    新格式：含「## 今日摘要」标题 → 正文＝该标题与之后第一条独立 `---` 之间的内容
+    （不含标题本身；无分隔线时到文件末尾）。统计/降级/来源/路径等非正文不计字数。
+    旧格式（无该标题）：兼容旧规则＝第一个独立 `---` 前的全部内容（含标题）。
+    """
+    lines = text.splitlines()
+    heading_idx = None
+    for index, line in enumerate(lines):
+        if DAILY_SUMMARY_HEADING_RE.match(line.strip()):
+            heading_idx = index
+            break
+    if heading_idx is None:
+        return re.split(r"\r?\n---\r?\n", text, maxsplit=1)[0], "legacy"
+    end = len(lines)
+    for index in range(heading_idx + 1, len(lines)):
+        if DAILY_SEPARATOR_RE.match(lines[index].strip()):
+            end = index
+            break
+    return "\n".join(lines[heading_idx + 1:end]), "new"
+
+
 def command_validate_daily(args: argparse.Namespace) -> int:
     path = Path(args.file).expanduser().resolve()
     text = path.read_text(encoding="utf-8-sig")
-    body = re.split(r"\r?\n---\r?\n", text, maxsplit=1)[0]
+    body, fmt = split_daily_body(text)
     count = len(re.sub(r"\s+", "", body))
     too_long = count > args.limit
-    emit({
-        "ok": not too_long,
+    empty = fmt == "new" and count == 0
+    result = {
+        "ok": not (too_long or empty),
         "file": str(path),
+        "format": fmt,
         "count_non_whitespace": count,
         "limit": args.limit,
         "remaining": args.limit - count,
-        "rule": "第一个独立 --- 分隔线前的全部非空白字符，含标题；只校验字数，不强制固定小节。",
-    })
-    if too_long:
+        "rule": ("新格式：「## 今日摘要」与之后第一条 --- 之间的正文非空白字符（含标点、不含标题）≤limit，"
+                 "正文不可空白；统计/降级/来源/路径等非正文不计字数。"
+                 "旧格式（无「## 今日摘要」）兼容旧规则：第一个独立 --- 前全部非空白字符（含标题）。"),
+    }
+    if empty:
+        result["error"] = "「## 今日摘要」正文为空：请写出可操作建议（≤400字），非正文信息放分隔线之后。"
+    emit(result)
+    if too_long or empty:
         return 2
     return 0
 
@@ -998,40 +1039,61 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
     return {"status": "未读全文", "text": "", "limits": f"未知条目类型 {kind}"}
 
 
-def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict) -> str:
-    """无人值守时的诚实日摘草稿：说清今天读到什么、带来源链接；Agent 可再精修。"""
+def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict,
+                     paths: dict | None = None) -> str:
+    """无人值守时的诚实日摘草稿（第5轮新格式）。
+
+    结构：`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字，先给“建议读/看什么、
+    为什么”的可操作建议）→ `---` → 非正文信息（统计/降级/来源/路径）。Agent 可再精修。
+    """
     readable = [e for e in extracts if str(e.get("status", "")).startswith("全文已读") and e.get("source", "").startswith("http")]
-    lines = [f"# {day.isoformat()} · 日摘", ""]
-    intro = (
-        f"今天处理投喂 {stats['total']} 条，唯一 {stats['unique']} 条，"
-        f"完整抽取 {stats['read']} 条，失败 {stats['failed']} 条。"
-    )
-    if readable:
-        intro += "最值得先看的："
-    else:
-        intro += "今天没有值得打断你的内容。"
-    lines.append(intro)
-    for index, item in enumerate(readable[:3], start=1):
-        title = (item.get("title") or "无标题").strip()[:40]
-        lines.append(f"{index}. 《{title}》 {item['source']}")
-    body = "\n".join(lines)
-    while len(re.sub(r"\s+", "", body)) > DAILY_LIMIT and len(readable) > 0:
-        readable.pop()
-        lines = [f"# {day.isoformat()} · 日摘", "", intro]
-        for index, item in enumerate(readable[:3], start=1):
+
+    def make_body(items: list[dict]) -> str:
+        if not items:
+            return "今天没有值得打断你的内容。可略过；统计与来源见下方非正文信息。"
+        parts = ["今天建议按顺序读/看（均已抽到全文，先看结论再决定是否亲读）："]
+        for index, item in enumerate(items[:3], start=1):
             title = (item.get("title") or "无标题").strip()[:40]
-            lines.append(f"{index}. 《{title}》 {item['source']}")
-        body = "\n".join(lines)
+            carrier = item.get("carrier") or "链接"
+            parts.append(f"{index}. 《{title}》（{carrier}）：全文已读，值得优先看。")
+        parts.append("其余条目与统计见下方非正文信息；最终判断留给亲读。")
+        return "\n".join(parts)
+
+    body_text = make_body(readable)
+    while len(re.sub(r"\s+", "", body_text)) > DAILY_LIMIT and readable:
+        readable.pop()
+        body_text = make_body(readable)
+
     sources = "\n".join(
-        f"- [{e['id']}] 《{(e.get('title') or '无标题').strip()[:40]}》 {e.get('source', '')}"
+        f"- [{e['id']}] 《{(e.get('title') or '无标题').strip()[:40]}》（{e.get('status', '')}）：{e.get('source', '')}"
         for e in extracts if str(e.get("status", "")).startswith("全文已读")
     ) or "- 今天没有完整抽取的条目。"
+    degraded = "\n".join(
+        f"- [{e['id']}] {e.get('needs_action')}：开启端口/登录后重跑 run-daily 可补全。"
+        for e in extracts if e.get("needs_action")
+    ) or "- 本次无降级。"
+    paths = paths or {}
+    daily_path = paths.get("daily", str(root / "daily" / f"{day.isoformat()}.md"))
+    log_path = paths.get("log", str(root / "logs"))
+    failures_path = paths.get("failures", str(root / "state" / f"failures-{day.isoformat()}.json"))
+    extracts_dir = paths.get("extracts", str(root / "memory" / "extracts" / day.isoformat()))
+    evidence_dir = paths.get("evidence", str(root / "archive" / day.isoformat()))
     return (
-        body + "\n\n---\n\n## 来源\n" + sources
-        + "\n\n## 处理说明\n"
-        + f"- 收到{stats['total']}条；唯一{stats['unique']}；重复{stats['duplicate']}；"
-        + f"完整抽取{stats['read']}；失败{stats['failed']}；耗时{stats['elapsed']}秒。\n"
-        + "- 本草稿由 run-daily 自动生成；失败与限制见 logs/ 与 state/failures。\n"
+        f"# 破万卷日报 {day.isoformat()}\n\n## 今日摘要\n\n{body_text}\n\n---\n\n"
+        f"{NON_BODY_HEADING}\n\n"
+        "**统计（仅本次投喂）**\n"
+        f"- 收到 {stats['total']} 条；唯一 {stats['unique']} 条；重复跳过 {stats['duplicate']} 条\n"
+        f"- 完整抽取 {stats['read']} 条；失败 {stats['failed']} 条\n"
+        f"- 脚本处理耗时 {stats['elapsed']} 秒\n\n"
+        "**降级说明**\n" + degraded + "\n\n"
+        "**来源链接**\n" + sources + "\n\n"
+        "**存档与路径**\n"
+        f"- 日报：{daily_path}\n"
+        f"- 日志：{log_path}\n"
+        f"- 失败清单：{failures_path}\n"
+        f"- 抽取：{extracts_dir}\n"
+        f"- 证据：{evidence_dir}\n"
+        "- 本草稿由 run-daily 自动生成；Agent 可精修正文，不覆盖已存在的日报。\n"
     )
 
 
@@ -1194,7 +1256,12 @@ def command_run_daily(args: argparse.Namespace) -> int:
         logger.log(f"待办：{len(todo)} 条标「需B站登录/需开启Edge调试端口」，降级链已继续（AI字幕→本地ASR→无字幕）；开启端口/登录后重跑可补 CC。")
     if not daily_file.exists():
         daily_file.parent.mkdir(parents=True, exist_ok=True)
-        daily_file.write_text(auto_daily_draft(root, day, extracts_today, stats), encoding="utf-8")
+        daily_file.write_text(auto_daily_draft(root, day, extracts_today, stats, paths={
+            "daily": str(daily_file), "log": str(logger.path),
+            "failures": str(failures_file),
+            "extracts": str(root / "memory" / "extracts" / day.isoformat()),
+            "evidence": str(root / "archive" / day.isoformat()),
+        }), encoding="utf-8")
         daily_created = True
     code, validation = call_captured(command_validate_daily, file=str(daily_file), limit=DAILY_LIMIT)
 
@@ -1221,6 +1288,30 @@ def command_run_daily(args: argparse.Namespace) -> int:
     if pending:
         logger.log(f"预算用尽：剩余 {pending} 条标记 pending，重跑 run-daily 只补未完成项。")
     logger.log(f"run-daily 结束 elapsed={elapsed}s daily={daily_file.name} created={daily_created} validate_ok={validation['ok']}")
+
+    # ⑧ 结果弹窗（--notify，默认关闭）：先写结果摘要，再调 show-result.ps1；失败不影响流水线结果
+    if getattr(args, "notify", False):
+        try:
+            _, summary = call_captured(
+                command_daily_summary, root=str(root), date=day.isoformat(),
+                agent_seconds=getattr(args, "agent_seconds", None),
+                archive_dir=getattr(args, "archive_dir", None),
+            )
+            logger.log(f"--notify：结果摘要已写 {summary['summary_path']}")
+            script = Path(__file__).resolve().parent / "show-result.ps1"
+            if sys.platform == "win32" and script.exists():
+                engine = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+                completed = subprocess.run(
+                    [str(engine), "-NoProfile", "-ExecutionPolicy", "Bypass",
+                     "-File", str(script), "-SummaryPath", summary["summary_path"]],
+                    timeout=7200,
+                )
+                logger.log(f"--notify：结果弹窗退出码 {completed.returncode}")
+            else:
+                logger.log("--notify：show-result.ps1 仅 Windows 可用，本次跳过弹窗（摘要已落盘）。")
+        except Exception as exc:  # 弹窗失败不改变 run-daily 的成败
+            logger.log(f"--notify：结果弹窗失败（不影响流水线结果）：{type(exc).__name__}: {exc}")
+
     logger.close()
     emit({
         "ok": True, "version": VERSION, "date": day.isoformat(),
@@ -1243,6 +1334,116 @@ def latest_run_state(root: Path) -> dict | None:
         return json.loads(candidates[-1].read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+
+
+# ---- 第5轮 t53u：结果摘要 daily-summary（供 show-result.ps1 弹窗与人类核对） ----
+
+# 计数口径：articles=文章类链接；image_text=公众号图文/纯图与其他图文；
+# videos=B站/视频号链接与视频文件；notes=随笔；images=存档记录 attachments.new。
+ARTICLE_CARRIERS = {"公众号文章", "知乎", "网页链接", "个人网页", "课程主页"}
+IMAGE_TEXT_CARRIERS = {"公众号图文/纯图", "其他图文"}
+VIDEO_CARRIERS = {"B站视频", "视频号", "视频文件"}
+
+
+def command_daily_summary(args: argparse.Namespace) -> int:
+    """写 state/summary-<date>.json 并打印：耗时、新消息时间范围、四类计数与路径。
+
+    范围取存档 `_入档记录.jsonl` 里本次 zip（ingest-log 当天最后一条 kind=zip）的
+    files[].min/max；全重复/已存在跳过 → range 为 null。当日 items 可能含此前遗留，
+    **只统计 message_time 落在新范围内的条目**，其余计入 excluded_stale。
+    """
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    config = load_config(root)
+    ca = load_sibling("chat_archive")
+
+    ingest_entries = [e for e in read_jsonl(root / "state" / "ingest-log.jsonl")
+                      if e.get("kind") == "zip" and e.get("date") == day.isoformat()]
+    latest = ingest_entries[-1] if ingest_entries else None
+    zip_sha = (latest or {}).get("sha256")
+
+    archive_dir = resolve_archive_dir(config, args, ca)
+    record = None
+    if archive_dir is not None and zip_sha:
+        records = [r for r in read_jsonl(archive_dir / "_入档记录.jsonl")
+                   if r.get("zip_sha256") == zip_sha]
+        record = records[-1] if records else None
+
+    range_start = range_end = None
+    messages_new = messages_dup = images = 0
+    archive_files: list[dict] = []
+    if record:
+        messages_new = int(record.get("new_messages", 0))
+        messages_dup = int(record.get("duplicate_messages", 0))
+        images = int((record.get("attachments") or {}).get("new", 0))
+        mins = [f["min"] for f in record.get("files", []) if f.get("min")]
+        maxs = [f["max"] for f in record.get("files", []) if f.get("max")]
+        if mins and maxs:
+            range_start, range_end = min(mins), max(maxs)
+        archive_files = [
+            {"name": f.get("name"), "path": f.get("archived_path"), "status": f.get("status"),
+             "min": f.get("min"), "max": f.get("max"),
+             "new": f.get("new", 0), "dup": f.get("dup", 0)}
+            for f in record.get("files", [])
+        ]
+
+    items = read_jsonl(root / "state" / f"items-{day.isoformat()}.jsonl")
+    # 入档 min/max 为分钟精度：末端补到 :59，避免同分钟带秒的消息被误排除
+    start_dt = datetime.strptime(range_start, "%Y-%m-%d %H:%M") if range_start else None
+    end_dt = datetime.strptime(range_end, "%Y-%m-%d %H:%M").replace(second=59) if range_end else None
+    counts = {"articles": 0, "image_text": 0, "videos": 0, "notes": 0}
+    excluded_stale = in_range = 0
+    for item in items:
+        dt = None
+        raw_time = item.get("message_time")
+        if raw_time and start_dt is not None:
+            dt, _ = ca.resolve_time(str(raw_time), day)
+        if dt is None or not (start_dt <= dt <= end_dt):
+            excluded_stale += 1
+            continue
+        in_range += 1
+        carrier = item.get("carrier", "")
+        kind = item.get("type")
+        if kind == "link" and carrier in ARTICLE_CARRIERS:
+            counts["articles"] += 1
+        elif kind == "link" and carrier in IMAGE_TEXT_CARRIERS:
+            counts["image_text"] += 1
+        elif carrier in VIDEO_CARRIERS:
+            counts["videos"] += 1
+        elif kind == "note":
+            counts["notes"] += 1
+
+    elapsed = None
+    run_state_file = root / "state" / f"run-{day.isoformat()}.json"
+    if run_state_file.exists():
+        try:
+            elapsed = json.loads(run_state_file.read_text(encoding="utf-8")).get("last_elapsed_seconds")
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    summary_file = root / "state" / f"summary-{day.isoformat()}.json"
+    summary = {
+        "ok": True, "version": VERSION, "date": day.isoformat(),
+        "elapsed_pipeline_seconds": elapsed,
+        "agent_seconds": getattr(args, "agent_seconds", None),
+        "range_start": range_start, "range_end": range_end,
+        "messages_new": messages_new, "messages_dup": messages_dup,
+        "articles": counts["articles"], "image_text": counts["image_text"],
+        "videos": counts["videos"], "notes": counts["notes"], "images": images,
+        "items_total": len(items), "items_in_range": in_range,
+        "excluded_stale": excluded_stale,
+        "daily_path": str(root / "daily" / f"{day.isoformat()}.md"),
+        "archive_files": archive_files,
+        "archive_dir": str(archive_dir) if archive_dir is not None else None,
+        "zip_sha_prefix": (zip_sha or "")[:12] or None,
+        "summary_path": str(summary_file),
+        "rule": ("只统计 message_time 落在本次入档新消息范围内的条目；excluded_stale 为被排除的"
+                 "遗留/无时间条目数。images 取存档记录 attachments.new；全重复时 range 为 null。"),
+    }
+    summary_file.parent.mkdir(parents=True, exist_ok=True)
+    summary_file.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    emit(summary)
+    return 0
 
 
 def command_doctor(args: argparse.Namespace) -> int:
@@ -1385,7 +1586,7 @@ def build_parser() -> argparse.ArgumentParser:
     week.add_argument("--root", help="可选数据目录，用于返回对应文件路径和时区")
     week.set_defaults(func=command_week)
 
-    validate = sub.add_parser("validate-daily", help="校验每日正文非空白字符数（只校字数，不强制小节）")
+    validate = sub.add_parser("validate-daily", help="校验日报正文≤400字（新格式：今日摘要与第一条---之间；旧格式兼容）")
     validate.add_argument("--file", required=True)
     validate.add_argument("--limit", type=int, default=DAILY_LIMIT)
     validate.set_defaults(func=command_validate_daily)
@@ -1403,7 +1604,17 @@ def build_parser() -> argparse.ArgumentParser:
     run_daily.add_argument("--item-timeout", type=float, default=DEFAULT_ITEM_TIMEOUT, help="单条抽取超时（秒），默认 90")
     run_daily.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir 与产品默认）")
     run_daily.add_argument("--no-archive", action="store_true", help="本次禁用落盘存档")
+    run_daily.add_argument("--notify", action="store_true",
+                           help="结束后写结果摘要并弹「破万卷·今日结果」窗（默认关闭；仅 Windows，测试勿开）")
     run_daily.set_defaults(func=command_run_daily)
+
+    daily_summary = sub.add_parser("daily-summary", help="写 state/summary-<date>.json 结果摘要：耗时/新消息范围/四类计数/路径（只统计新范围内条目）")
+    daily_summary.add_argument("--root", required=True)
+    daily_summary.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    daily_summary.add_argument("--agent-seconds", type=float, default=None,
+                               help="可选：端到端耗时（秒），含 Agent 处理时间；不传则只报脚本耗时")
+    daily_summary.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir 与产品默认）")
+    daily_summary.set_defaults(func=command_daily_summary)
 
     archive_zip = sub.add_parser("archive-zip", help="只把单个聊天 zip 落盘存档（消息级去重、智能重命名、索引），源只读")
     archive_zip.add_argument("--zip", required=True, help="聊天 zip 路径；可直接粘贴（带/不带引号）")

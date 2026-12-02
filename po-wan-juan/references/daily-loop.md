@@ -18,8 +18,9 @@
   → ② 拆条建清单（以存档后的新消息文件为输入）
   → ③ 先去重（批内＋跨天，硬性）
   → ④ 按载体分给 5–10 个并行子 Agent，每条只做轻量抽取
-  → ⑤ 合并一步：写 ≤400 字日摘 ＋ 记忆 digest
+  → ⑤ 合并一步：写新格式日报（正文≤400在前＋非正文在后）＋ 记忆 digest
   → ⑥ validate-daily 校验 → 对话只给日摘正文＋文件位置 → 立即结束
+  → ⑦（可选）daily-summary 结果摘要 → show-result 弹窗（run-daily --notify 自动串起）
 ```
 
 不做「先挑少量条目再慢慢精修」：全部唯一条目都过轻量抽取，日摘取舍在合并一步完成。
@@ -95,7 +96,13 @@
 
 1. **记忆层**：主 Agent 把全部唯一条目的抽取汇总为 `memory/digest-YYYY-MM-DD.md`（完整消化知识，供后续回答使用）；新兴趣、目标变化写 `memory/candidates-YYYY-MM-DD.md`，不直接覆盖核心档案。
 2. **档案层**：`inbox/YYYY-MM-DD/`（原始 zip 与解压件）、`archive/YYYY-MM-DD/`（原始报告与证据）、`notes/YYYY-MM-DD.md`（完整清单、去重结果、耗时）。全部落盘供人类查阅，不主动推送。
-3. **人类可见层**：`daily/YYYY-MM-DD.md`，第一个独立 `---` 前非空白字符 ≤400，短而清楚，说今天最值得知道的几件事即可，不强制固定小节；用 `validate-daily` 校验字数后才交付。对话里只给日摘正文和文件位置。
+3. **人类可见层（第5轮新格式）**：`daily/YYYY-MM-DD.md` 结构固定：`# 破万卷日报 <日期>` → `## 今日摘要`＋**正文（≤400字，含标点，放最前面）** → 分隔线 `---` → `## 以下为非正文信息（统计 / 降级 / 来源 / 路径）`。正文先给「今天建议读/看什么、为什么」的可操作建议与优先级；统计、降级说明、来源链接、存档与日志路径全放分隔线之后，不计字数。`validate-daily` 以「`## 今日摘要` 与第一条 `---` 之间的正文」为准：>400 字报错、空白报错；旧格式（无该标题/无分隔线）按旧规则兼容。校验通过后才交付；对话里只给日摘正文和文件位置。
+
+## ⑦ 结果摘要与弹窗（第5轮，可选）
+
+- `powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]`：写 `state/summary-<date>.json` 并打印。字段：`elapsed_pipeline_seconds`（取 `state/run-<date>.json`）、`agent_seconds`（可选端到端耗时）、`range_start/range_end`（本次**新消息**时间范围，取存档 `_入档记录.jsonl` 里本次 zip 的 files[].min/max；全重复/已存在跳过为 null）、`messages_new/messages_dup`、`articles/image_text/videos/notes`（只统计 message_time 落在新范围内的条目）、`images`（存档 attachments.new）、`daily_path/archive_files`；当日 items 里的此前遗留计入 `excluded_stale`，不进计数。
+- `scripts/show-result.ps1 -SummaryPath "<summary.json>"`：弹「破万卷·今日结果」窗，正文＝①本次耗时（脚本X秒；端到端Y分Z秒，有则显示）②分析时间范围「A 至 B」③共 N 条消息（新增）与文章/图文/视频/随笔/贴图计数④去重跳过 K 条⑤「点确定打开完整日报」＋日报路径。点确定用默认程序打开日报（`Start-Process`），取消不打开；弹窗只放统计＋路径，不放日报摘要正文。`-PrintMessage` 只打印不弹窗（供测试），`-NoOpen` 弹窗但确定后不打开。
+- `run-daily --notify`：结束后自动写结果摘要并调弹窗（默认关闭，不影响测试；仅 Windows）。
 
 ## 周日附加
 

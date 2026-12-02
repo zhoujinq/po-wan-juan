@@ -43,9 +43,9 @@ function Test-EdgeDebugPort([int]$p) {
 }
 
 function Get-ReminderMessage([bool]$portAvailable) {
-    $message = "今晚的记录，不必都由你读。`n`n请把今天的微信聊天导出 zip 交给你的 Agent，并说一句：破万卷：这是今天的聊天记录。`n点击确定后会复制这句投喂提示词；没有新内容时可以直接略过。"
+    $message = "今晚的记录，不必都由你读。`n`n请把今天的微信聊天导出 zip 交给你的 Agent，并说一句：破万卷：这是今天的聊天记录。也可以直接把 zip 的路径贴给 Agent。`n点击确定后会复制这句投喂提示词；没有新内容时可以直接略过。"
     if (-not $portAvailable) {
-        $message += "`n`n【B站字幕降级】今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）。运行 po-wan-juan\scripts\edge-debug-helper.ps1 可开启（需确认重启 Edge）；其余流程照常。"
+        $message += "`n`n【B站字幕降级】今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）。开启方法：先在 edge://settings/system 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 po-wan-juan\scripts\edge-debug-helper.cmd 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。"
     }
     return $message
 }

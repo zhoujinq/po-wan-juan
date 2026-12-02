@@ -84,15 +84,16 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 3. **并行轻量抽取**：把唯一条目按载体分给 5–10 个子 Agent（宿主不支持时主 Agent 并行分批执行同一契约），按 `references/carrier-workflows.md` 每条只抽取机器可读文本：公众号/网页用 `scripts/fetch_article.py`（标准库抓正文与图链），纯文/图文/纯图与贴图做识图（OCR 或视觉）；视频号、Bilibili（优先 CC 字幕或等价字幕途径）与其他视频自动尝试拉字幕并看关键帧。**无法访问、没有字幕、没有画面时如实标注，不假装读过或看过。** 抽取结果写 `memory/extracts/YYYY-MM-DD/<条目ID>.json`，证据写 `archive/YYYY-MM-DD/evidence/`。
 
    脚本化流水线（v1.0.0）：`python scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<投喂.zip>" --date YYYY-MM-DD` 一次完成归档→去重→逐条抽取（文章/B站字幕/随笔/附件登记）→日摘草稿→校验。它幂等（同 zip 重跑产物不翻倍）、跨天去重、单条失败隔离并落盘失败清单、中断可续（`state/run-<date>.json` 断点）、单条超时与总预算（默认 1800 秒），每次运行写一份可读日志到 `logs/`。贴图识图、视频关键帧与日摘精修仍由 Agent 按同一契约补做；run-daily 不覆盖已存在的日摘。
-4. **合并一步写日摘**：主 Agent 读全部抽取结果，一次性写出 `daily/YYYY-MM-DD.md`：第一个独立 `---` 前非空白字符 ≤400，短而清楚，说今天最值得知道的几件事即可，不强制固定小节；同时把完整消化知识汇总为 `memory/digest-YYYY-MM-DD.md`，成长候选写 `memory/candidates-YYYY-MM-DD.md`。
+4. **合并一步写日摘（第5轮新格式）**：主 Agent 读全部抽取结果，一次性写出 `daily/YYYY-MM-DD.md`，结构固定为：`# 破万卷日报 <日期>` → `## 今日摘要`＋**正文（≤400字，含标点，放最前面）** → 分隔线 `---` → `## 以下为非正文信息（统计 / 降级 / 来源 / 路径）`。正文先给「今天建议读/看什么、为什么」的可操作建议与优先级，可略过的一句话带过；统计、降级说明、来源链接、存档与日志路径全部放分隔线之后，不计字数。同时把完整消化知识汇总为 `memory/digest-YYYY-MM-DD.md`，成长候选写 `memory/candidates-YYYY-MM-DD.md`。
 5. **校验再交付**：
 
    ```bash
    python scripts/powanjuan.py validate-daily --file "<日摘路径>"
    ```
 
-   只校验字数（≤400）。校验失败就压缩正文后重试。**对话里只展示日摘正文**（400 字内）和日摘、档案的本地文件位置。**抽取结果只落盘**，不逐条推送；用户点名要看某条抽取时再单独给出。交付后立即结束本轮，不空转等待。
-6. **不制造伪洞察**：若今天没有值得打断用户的内容，诚实输出“今天没有值得打断你的内容”，可附一个需要用户判断的问题；不编造与用户目标、职业或处境的关系。
+   新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准：>400 字报错、空白报错；旧格式（无该标题/无分隔线）按旧规则兼容。校验失败就压缩正文后重试。**对话里只展示日摘正文**（400 字内）和日摘、档案的本地文件位置。**抽取结果只落盘**，不逐条推送；用户点名要看某条抽取时再单独给出。交付后立即结束本轮，不空转等待。
+6. **结果摘要与弹窗（第5轮，可选）**：`python scripts/powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]` 写 `state/summary-<date>.json`（脚本耗时、可选端到端耗时、本次新消息时间范围、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报路径；只统计 message_time 落在新范围内的条目，遗留条目计入 `excluded_stale`）。Windows 下 `scripts/show-result.ps1 -SummaryPath "<summary.json>"` 弹「破万卷·今日结果」窗，点确定用默认程序打开完整日报；`-PrintMessage` 只打印不弹窗。`run-daily --notify` 可在结束后自动完成这两步（默认关闭）。
+7. **不制造伪洞察**：若今天没有值得打断用户的内容，诚实输出“今天没有值得打断你的内容”，可附一个需要用户判断的问题；不编造与用户目标、职业或处境的关系。
 
 用户没有指定存放目录时，先按「启动每天破万卷」第 1 步请使用者选定；一次批量处理也可用输入目录同级的新建输出目录，并在回复里写明路径。没有数据目录时只在批次内去重，用 `validate-daily` 单独校验日摘。
 
@@ -167,7 +168,7 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - 安装或更新：`powershell -ExecutionPolicy Bypass -File scripts/windows-reminder.ps1 -DataRoot "<使用者选定的目录>" -Time "22:00"`
 - 立即预览：加 `-ShowReminder`；只显示弹窗并复制投喂提示词，不创建任务。
 - 只看提示词：加 `-PrintPrompt`；只打印一行投喂提示词，不弹窗、不建任务、不写死路径。
-- 端口检测：加 `-PortCheckOnly` 只输出 `{port, available}` JSON；加 `-PrintMessage` 打印完整提醒文案（含降级提示）。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时文案明示「今天 B站 CC 因 Edge 未开调试端口而降级，运行 edge-debug-helper.ps1」，其余流程照常。
+- 端口检测：加 `-PortCheckOnly` 只输出 `{port, available}` JSON；加 `-PrintMessage` 打印完整提醒文案（含降级提示）。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时文案明示「今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）」，并给开启方法——先在 `edge://settings/system` 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 `po-wan-juan\scripts\edge-debug-helper.cmd` 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。主文案同时提醒「也可以直接把 zip 的路径贴给 Agent」。
 - 卸载：加 `-Uninstall`；只移除提醒任务，不删除用户数据。
 - 脚本为当前登录用户创建任务，无需管理员；电脑关机时无法在 22:00 弹窗，系统会在条件允许时补跑。安装失败须如实报告。
 
@@ -193,9 +194,10 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - `ingest-zip`：先落盘存档（消息级去重、智能重命名、索引），再归档每日投喂 zip 到当天专用文件夹、安全解压、以存档新消息文件拆条生成 `state/items-<date>.jsonl`；按 zip SHA-256 跳过重复投喂；`--zip` 接受直接粘贴的路径（带/不带引号），`--no-archive` 跳过本次落盘存档。
 - `archive-zip` / `archive-backfill` / `archive-index`（v1.0.0）：单个 zip 只存档不拆条／按时间顺序批量补录（可写只含计数与哈希前缀的补录报告）／重建存档索引；源目录只读只复制，存档在仓库外。
 - `dedupe-items`：条目级去重（批内＋跨天），默认只检查不写入，`--root` 比对历史、`--commit` 才记录。
-- `validate-daily`：校验日摘字数（第一个独立 `---` 前非空白字符 ≤400）；只校字数，不强制固定小节。
+- `validate-daily`：校验日报正文≤400字。新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准（含标点、不含标题），>400 报错、空白报错，非正文信息不计字数；旧格式（无该标题）兼容旧规则（第一个独立 `---` 前全部非空白字符，含标题）。
+- `daily-summary`（第5轮）：写 `state/summary-<date>.json` 结果摘要并打印——脚本耗时（取 run-<date>.json）、可选 `--agent-seconds` 端到端耗时、本次新消息时间范围（取存档入档记录 files[].min/max，全重复为 null）、新增/重复消息数、文章/图文/视频/随笔计数与贴图数（attachments.new）、日报与存档路径；只统计 message_time 落在新范围内的条目，遗留计入 `excluded_stale`。
 - `week`、`status`：ISO 周计算与状态检查（含每日循环状态、上次运行、失败清单与当天抽取数）。
-- `run-daily`（v1.0.0）：每日流水线一键执行；幂等、跨天去重、单条失败隔离、断点续跑、单条超时与总预算、可读日志；`--zip` 接受粘贴路径，落盘存档透传（`--archive-dir`/`--no-archive`）。
+- `run-daily`（v1.0.0）：每日流水线一键执行；幂等、跨天去重、单条失败隔离、断点续跑、单条超时与总预算、可读日志；`--zip` 接受粘贴路径，落盘存档透传（`--archive-dir`/`--no-archive`）；日摘草稿按第5轮新格式生成（正文≤400在前、非正文在后）；`--notify` 结束后自动写结果摘要并弹「破万卷·今日结果」窗（默认关闭，仅 Windows）。
 - `doctor`（v1.0.0）：自检 Python、yt-dlp、浏览器锁库/加密、B站登录态，并显示上次运行与失败清单；`--skip-browser` 可跳过浏览器检测。
 - `migrate-config`（v1.0.0）：补齐 v1.0.0 配置字段（version/feed_format/daily_loop/bili/archive_dir），不覆盖已有值。
 
@@ -206,5 +208,7 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 `scripts/chat_archive.py`（v1.0.0，标准库）：聊天落盘存档模块（路径清洗校验、时间解析、消息级去重、智能重命名、附件哈希去重、索引与补录）；由 powanjuan.py 调用，也可独立 import。
 
 `scripts/edge-debug-helper.ps1`（v1.0.0，另有 `.cmd` 双击入口）：主 Edge 调试端口一键助手；探测 9222→确认重启→junction 绕过默认档限制→带参重启→轮询端口如实报告；`-CheckOnly` 只探测、`-CreateShortcut` 建桌面快捷方式、`-WhatIf` 干跑、`-Force` 免交互确认。
+
+`scripts/show-result.ps1`（第5轮）：读 daily-summary 的结果摘要 JSON，弹「破万卷·今日结果」窗（耗时/分析范围/新增消息与四类计数/去重跳过/日报路径），点确定用默认程序打开完整日报、取消不打开；`-PrintMessage` 只打印文案不弹窗（供测试）、`-NoOpen` 弹窗但确定后不打开；支持 `-SummaryPath` 或 `-Root <数据目录> -Date YYYY-MM-DD`。不创建计划任务、不触碰浏览器进程。
 
 个人数据目录必须在 skill 安装目录之外并由使用者选定。运行脚本前读取相应参数，不覆盖已有个人文件。数据格式见 `references/data-and-templates.md`。

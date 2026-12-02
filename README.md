@@ -21,6 +21,7 @@
 - **v1.0.0 自检**：`doctor` 检查 Python、yt-dlp、浏览器锁库/加密与 B站登录态，并显示上次运行与失败清单。
 - **v1.0.0 聊天落盘存档（第3轮）**：zip 路径直接粘贴给 `ingest-zip`（带/不带引号、含中文空格都行）；先落盘存档到仓库外（原始 zip 留底、聊天记录按实际消息时间范围智能重命名、附件按内容哈希去重、`_存档索引.md` 看合并覆盖/gap/overlap），再只以新消息拆条。重叠导出消息级去重：同内容不同时间不算重复；`archive-backfill` 批量补录旧导出幂等零新增；源目录只读只复制。聊天原文绝不进仓库/证据/报告。
 - **v1.0.0 VCaption/SRT 导出字幕（第3轮，零登录）**：没有 B站登录态时，把浏览器扩展导出的 `.md`/`.srt` 字幕贴给 `bili_cc.py fetch --user-export` 即可离线取字幕（显式贴最优先、不取 cookie）；`--user-export-fallback` 或 `config.bili.user_exports` 按 BV 映射作 CC/AI 之后、ASR 之前的兜底。
+- **v1.0.0 日报新格式＋结果摘要＋结果弹窗（第5轮）**：日报＝`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字放最前，先给建议读/看什么、为什么）→ `---` → 非正文信息（统计/降级/来源/路径）；`validate-daily` 只数正文，旧格式兼容。`daily-summary` 写 `state/summary-<date>.json`（脚本/端到端耗时、本次新消息时间范围、四类计数、去重跳过、路径；遗留条目不计入）；`show-result.ps1` 弹「破万卷·今日结果」窗，点确定打开完整日报；`run-daily --notify` 自动串起（默认关闭）。22:00 提醒主文案新增「也可以直接把 zip 的路径贴给 Agent」，降级提示改为「关启动增强/后台两项 → 双击 edge-debug-helper.cmd 输 Y」四步写法。
 
 ## 获取与开始
 
@@ -43,6 +44,7 @@ python po-wan-juan/scripts/powanjuan.py ingest --root "<数据目录>" --date 20
 python po-wan-juan/scripts/powanjuan.py dedupe-items --file "<条目清单.jsonl>" --root "<数据目录>" --commit
 python po-wan-juan/scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<投喂.zip>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py validate-daily --file "<数据目录>/daily/2026-11-28.md"
+python po-wan-juan/scripts/powanjuan.py daily-summary --root "<数据目录>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py status --root "<数据目录>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py doctor --root "<数据目录>"
 python po-wan-juan/scripts/powanjuan.py stop-daily --root "<数据目录>"
@@ -54,9 +56,10 @@ python po-wan-juan/scripts/powanjuan.py stop-daily --root "<数据目录>"
 - `doctor`：依赖与登录态自检；`--skip-browser` 跳过浏览器检测。
 - `migrate-config`：旧数据目录升级到 v1.0.0 时补齐配置字段（含第3轮 `archive_dir`），不覆盖已有值。
 - `archive-zip` / `archive-backfill` / `archive-index`（第3轮）：单个 zip 只存档不拆条／按文件名时间升序批量补录（`--source` 只读，`--report` 报告只含计数/文件名/时间范围/哈希前缀）／重建存档索引。存档目录解析：`--archive-dir` ＞ `config.archive_dir`（`""`=禁用）＞ 每用户默认文件 `%LOCALAPPDATA%\PoWanJuan\archive-dir.txt`。
-- `validate-daily`：校验第一个独立 `---` 前非空白字符 ≤400；只校字数，不强制固定小节。
+- `validate-daily`：校验日报正文≤400字。新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准（>400 报错、空白报错，非正文不计字数）；旧格式（无该标题）兼容旧规则（第一个独立 `---` 前全部非空白字符，含标题）。
+- `daily-summary`（第5轮）：写 `state/summary-<date>.json` 结果摘要——脚本耗时、可选 `--agent-seconds` 端到端耗时、本次新消息时间范围（全重复为 null）、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径；只统计 message_time 落在新范围内的条目，遗留计入 `excluded_stale`。配合 `scripts/show-result.ps1` 弹「破万卷·今日结果」窗（点确定打开完整日报；`-PrintMessage` 只打印不弹窗）；`run-daily --notify` 自动完成这两步（默认关闭）。
 
-Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有使用者明确确认后才安装；`-ShowReminder` 预览弹窗，`-PrintPrompt` 只打印投喂提示词，`-PortCheckOnly` 只输出调试端口探测 JSON，`-PrintMessage` 打印完整提醒文案，`-Uninstall` 移除提醒且不删除个人数据。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时提醒文案明示「今天 B站 CC 因 Edge 未开调试端口而降级，运行 edge-debug-helper.ps1」，其余流程照常。
+Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有使用者明确确认后才安装；`-ShowReminder` 预览弹窗，`-PrintPrompt` 只打印投喂提示词，`-PortCheckOnly` 只输出调试端口探测 JSON，`-PrintMessage` 打印完整提醒文案，`-Uninstall` 移除提醒且不删除个人数据。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时提醒文案明示「今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）」，并给开启方法——先在 `edge://settings/system` 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 `po-wan-juan\scripts\edge-debug-helper.cmd` 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。主文案同时提醒「也可以直接把 zip 的路径贴给 Agent」。
 
 ## B站字幕：登录说明与排障（v1.0.0，方案B默认）
 
@@ -151,7 +154,7 @@ python po-wan-juan/scripts/bili_cc.py fetch --url "<BV号或链接>" --out "<证
 python -m unittest discover -s tests -v
 ```
 
-测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例；第3轮新增聊天落盘存档 38 例（粘贴路径清洗/智能重命名/消息级去重/附件哈希去重/索引合并覆盖/补录幂等/源只读/防 zip-slip/run-daily 衔接）与 VCaption/SRT 导出 9 例（解析/显式优先零登录/兜底位/格式报错/need_login_subtitle 透出）；第4轮 edge-debug-helper 测试增至 18 例（日志带时间戳且无敏感词/个人路径、junction 先于关闭、残留二次确认、只结束无窗口 Edge 后台的过滤纯函数[合成对象 mock，绝不真结束进程或重启 Edge]、命令行摘要剥离 URL/令牌/标题、pause 开关与 .cmd pause、启动增强只读诊断文案、Stop-Process 仅 -Id 无 taskkill/进程树守卫），全量 147 项。
+测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例；第3轮新增聊天落盘存档 38 例（粘贴路径清洗/智能重命名/消息级去重/附件哈希去重/索引合并覆盖/补录幂等/源只读/防 zip-slip/run-daily 衔接）与 VCaption/SRT 导出 9 例（解析/显式优先零登录/兜底位/格式报错/need_login_subtitle 透出）；第4轮 edge-debug-helper 测试增至 18 例（日志带时间戳且无敏感词/个人路径、junction 先于关闭、残留二次确认、只结束无窗口 Edge 后台的过滤纯函数[合成对象 mock，绝不真结束进程或重启 Edge]、命令行摘要剥离 URL/令牌/标题、pause 开关与 .cmd pause、启动增强只读诊断文案、Stop-Process 仅 -Id 无 taskkill/进程树守卫）；第5轮新增 22 例（日报新旧格式校验[≤400 过/401 败/空白报错/非正文不计/旧格式兼容]、run-daily 草稿新结构、daily-summary 计数[遗留排除/全重复与同 zip 重跑 range null/图文载体]、show-result -PrintMessage 文案[耗时/范围/四类计数/路径，绝不弹窗]、--notify 接线 mock 与默认关闭、提醒新措辞），全量 169 项。
 
 ## 项目结构
 

@@ -70,7 +70,7 @@ Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有�
    powershell -NoProfile -ExecutionPolicy Bypass -File po-wan-juan\scripts\edge-debug-helper.ps1
    ```
 
-2. 助手检测到 9222 未开时，会明确告知「需要重启 Edge 才能开启调试端口，会关闭当前所有 Edge 窗口；标签可经『启动时恢复上次会话』恢复」。**输入 Y 确认**（或加 `-Force` 表示已确认）后，它只正常关闭 Edge 主窗口并等待，绝不强杀进程；若后台进程（启动增强等）未退尽，会提示你手动关闭后重跑。
+2. 助手检测到 9222 未开时，会明确告知「需要重启 Edge 才能开启调试端口，会关闭当前所有 Edge 窗口；标签可经『启动时恢复上次会话』恢复」，并只读诊断「启动增强/后台运行」。**输入 Y 确认**（或加 `-Force` 表示已确认）后，它**先建好 junction**，再只正常关闭 Edge 主窗口并等待最多 30s；若仍有残留（启动增强/后台扩展未退尽），会**列出残留（PID/有无窗口/命令行摘要）并再问一次 Y/N**，Y 才仅结束「无窗口且映像路径=本机 Edge」的后台进程（`Stop-Process -Id`，不结束进程树、不用外部强制结束工具），**有窗口的绝不强杀**、非 Edge 进程（尤其豆包）绝不触碰；结束后立刻带参重启。全程写日志、退出前停住等按键（见下「日志与退出」）。
 3. Edge 带参重启后（同一份档案、同一份登录态），在 Edge 里确认 B站已登录；没登录就登录一次。
 4. 验证登录态：
 
@@ -118,12 +118,23 @@ python po-wan-juan/scripts/bili_cc.py fetch --url "<BV号或链接>" --out "<证
 
 显式贴时**最优先且不取 cookie**（离线可用；匿名 view API 不可用时用导出文件自带标题）。加 `--user-export-fallback` 则排在 CC/AI（需登录）之后、本地 ASR 之前；也可在数据目录 `config.json` 的 `bili.user_exports` 按 BV 号映射导出路径，`run-daily` 自动走兜底位。支持 VCaption md（`MM:SS`/`HH:MM:SS` 时间戳＋章节标题）与标准 SRT；格式不识别、扩展名不支持给明确报错。结果标 `subtitle_source=用户导出(VCaption/SRT)`；导出字幕多为 AI 轨（含语气词），引用时如实标注来源级别。
 
+**失败后重跑只需 3 步（第4轮）**
+
+1. 若助手诊断提示「启动增强/后台运行」：到 `edge://settings/system` 关闭「启动增强」与「关闭 Microsoft Edge 后继续运行后台扩展和应用」（助手只提示，绝不代改注册表/设置/策略）。
+2. 重跑助手（双击 `scripts\edge-debug-helper.cmd`，或运行上面的 `.ps1` 命令），按提示输 Y；若有残留后台进程，助手列出后再问一次，Y 才仅结束无窗口的 Edge 后台进程（有窗口的绝不强杀）。
+3. 看到「成功：调试端口就绪」后，在 Edge 确认 B站已登录，跑 `python po-wan-juan/scripts/bili_cc.py check` 见 `login: true`。窗口退出前会停住等按键，不会一闪而过。
+
+**启动增强/后台运行说明（第4轮新增诊断）**：Edge 的「启动增强」与「关闭后继续运行后台扩展和应用」会让无窗口后台 msedge 在关窗后仍不退出（注册表 `HKCU\...\Run` 的 `MicrosoftEdgeAutoLaunch_…--no-startup-window` 自启动项也会重新拉起），这正是旧版助手输 Y 后超时、junction 没建成的根因。第4轮助手只读检测这些因素（Run 键／无窗口后台进程数／Local State `startup_boost`／Preferences `background_mode`）并提示你去 `edge://settings/system` 关闭对应两项；`-CheckOnly` 也会打印该诊断。助手**绝不自动修改**任何注册表/设置/策略。
+
+**日志与退出（第4轮）**：助手每一步追加时间戳日志到 `%LOCALAPPDATA%\PoWanJuan\edge-debug-helper.log`（记录参数、探测、进程数/有无窗口、确认问答、关闭/结束进程 PID、junction、启动命令行、端口轮询、退出码与失败归因；不记 cookie/令牌/页面标题，个人路径以 `%LOCALAPPDATA%` 写法）。交互运行退出前停住等按键（`-NoPause` 或 `-Force` 跳过；`.cmd` 另有 `pause`）。退出码：0 成功/已可用/干跑；1 首次确认未通过；2 CheckOnly 不可用；3 残留无法安全清理；4 重启后 20s 端口未监听；5 junction 创建/校验失败。
+
 **排障**：
 
 | 症状 | 原因与处理 |
 |---|---|
-| 助手报「超时：仍有 N 个 Edge 进程」 | 启动增强/后台扩展仍持有档案。右键任务栏 Edge 图标 →「关闭 Microsoft Edge」；或在 Edge 设置关闭「启动增强」与「关闭后继续运行后台扩展和应用」，再重跑助手。助手不会强杀进程。 |
-| 重启成功但端口仍不开 | 命令被转发给了残留实例，或 junction 未建成。完全关闭 Edge 后重跑助手；`-NoJunction` 仅供按字面默认档复核（Edge 158 有头已知无效）。 |
+| 助手报「超时：仍有 N 个 Edge 进程」 | 启动增强/后台扩展仍持有档案。助手会列出残留并再问一次 Y/N：Y 才仅结束无窗口且映像=本机 Edge 的后台进程，有窗口的绝不强杀（提示你手动关）。也可右键任务栏 Edge 图标 →「关闭 Microsoft Edge」，或到 `edge://settings/system` 关闭「启动增强」与「关闭 Microsoft Edge 后继续运行后台扩展和应用」后重跑。 |
+| 重启成功但端口仍不开 | 助手轮询 20s 后给出原因分类：残留进程/被合并进已有实例/档案被占用/未知，并附下一步。按提示完全关闭 Edge（含后台）后重跑；详见日志 `%LOCALAPPDATA%\PoWanJuan\edge-debug-helper.log`。`-NoJunction` 仅供按字面默认档复核（Edge 158 有头已知无效）。 |
+| 窗口一闪而过、看不到提示 | 第4轮已修：交互退出前停住等按键，`.cmd` 另有 `pause`；全过程见日志 `%LOCALAPPDATA%\PoWanJuan\edge-debug-helper.log`。 |
 | 9222 被别的程序占用 | 换端口：助手与 `fetch/check/detect` 都加 `-Port/--connect-port <新端口>`，并把数据目录 `config.json` 的 `bili.connect_port` 改成同值。 |
 | `check` 报 login=false | 主 Edge 未登录 B站或登录过期：在带调试端口的 Edge 里登录一次；用方案A则重跑 `login`。 |
 | 字幕清单为空 | 无登录拿不到字幕清单，或该视频没有 UP主 CC；登录态下再试 AI 字幕；都没有则标「无字幕」，可用 `--asr-cmd` 接本地转写。 |
@@ -140,7 +151,7 @@ python po-wan-juan/scripts/bili_cc.py fetch --url "<BV号或链接>" --out "<证
 python -m unittest discover -s tests -v
 ```
 
-测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例；第3轮新增聊天落盘存档 38 例（粘贴路径清洗/智能重命名/消息级去重/附件哈希去重/索引合并覆盖/补录幂等/源只读/防 zip-slip/run-daily 衔接）与 VCaption/SRT 导出 9 例（解析/显式优先零登录/兜底位/格式报错/need_login_subtitle 透出），全量 136 项。
+测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例；第3轮新增聊天落盘存档 38 例（粘贴路径清洗/智能重命名/消息级去重/附件哈希去重/索引合并覆盖/补录幂等/源只读/防 zip-slip/run-daily 衔接）与 VCaption/SRT 导出 9 例（解析/显式优先零登录/兜底位/格式报错/need_login_subtitle 透出）；第4轮 edge-debug-helper 测试增至 18 例（日志带时间戳且无敏感词/个人路径、junction 先于关闭、残留二次确认、只结束无窗口 Edge 后台的过滤纯函数[合成对象 mock，绝不真结束进程或重启 Edge]、命令行摘要剥离 URL/令牌/标题、pause 开关与 .cmd pause、启动增强只读诊断文案、Stop-Process 仅 -Id 无 taskkill/进程树守卫），全量 147 项。
 
 ## 项目结构
 

@@ -25,8 +25,9 @@
 │   └── YYYY-MM-DD/
 │       ├── agents/            # 各子 Agent 原始报告
 │       └── evidence/          # 字幕稿、关键帧、OCR 文本；文件名含条目ID
-├── state/                     # ingest-log.jsonl、item-log.jsonl、items-YYYY-MM-DD.jsonl
-└── runtime/                   # Windows提醒脚本副本
+├── state/                     # ingest-log.jsonl、item-log.jsonl、items-YYYY-MM-DD.jsonl；run-<date>.json 断点、failures-<date>.json 失败清单
+├── logs/                      # run-daily 每次运行一份可读日志（步骤、耗时、每条结果；不含 cookie）
+└── runtime/                   # Windows提醒脚本副本；bili-edge-profile 专用Edge档（浏览器自身加密存储，工具不导出）
 ```
 
 边界：**人类可见层**只有 `daily/` 与 `weekly/`；**记忆层** `memory/` 供 Agent 后续使用；**档案层** `inbox/`、`notes/`、`archive/` 供人类回溯，不主动推送。中间产出只有四类：原始投喂归档、逐条抽取结果、每日 400 字日摘、每周 1000 字周总结。个人数据不得写回 Skill 安装目录。初始化脚本不得覆盖已有个人文件。

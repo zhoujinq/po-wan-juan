@@ -1,15 +1,27 @@
-﻿[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
+﻿# 破万卷 v1.0.0 · 每日 22:00 投喂提醒（当前用户，无需管理员）
+# 安装/更新会把本脚本复制到数据目录 runtime\daily-reminder.ps1，计划任务指向该副本。
+[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
 param(
     [string]$DataRoot,
     [ValidatePattern('^([01]\d|2[0-3]):[0-5]\d$')]
     [string]$Time = '22:00',
+    [int]$Port = 9222,
     [switch]$ShowReminder,
     [switch]$PrintPrompt,
-    [switch]$Uninstall
+    [switch]$PrintMessage,
+    [switch]$PortCheckOnly,
+    [switch]$Uninstall,
+    [switch]$Version
 )
 
 $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
+$ScriptVersion = '1.0.0'
+
+if ($Version) {
+    Write-Output "破万卷提醒脚本 v$ScriptVersion"
+    exit 0
+}
 
 function Get-FeedPrompt {
     # 每日投喂提示词：一行话＋当天 zip。存放目录由使用者在对话里选定，内部流水线由 Skill 负责，提示词不写死任何本机路径。
@@ -19,10 +31,30 @@ function Get-FeedPrompt {
 "@
 }
 
+function Test-EdgeDebugPort([int]$p) {
+    # run-daily 前探测主 Edge 调试端口（方案B）：只连本机，绝不触碰浏览器进程。
+    try {
+        $r = Invoke-RestMethod -Uri "http://127.0.0.1:$p/json/version" -TimeoutSec 3
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
+function Get-ReminderMessage([bool]$portAvailable) {
+    $message = "今晚的记录，不必都由你读。`n`n请把今天的微信聊天导出 zip 交给你的 Agent，并说一句：破万卷：这是今天的聊天记录。`n点击确定后会复制这句投喂提示词；没有新内容时可以直接略过。"
+    if (-not $portAvailable) {
+        $message += "`n`n【B站字幕降级】今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）。运行 po-wan-juan\scripts\edge-debug-helper.ps1 可开启（需确认重启 Edge）；其余流程照常。"
+    }
+    return $message
+}
+
 function Show-NativeReminder {
     Add-Type -AssemblyName System.Windows.Forms
     $prompt = Get-FeedPrompt
-    $message = "今晚的记录，不必都由你读。`n`n请把今天的微信聊天导出 zip 交给你的 Agent，并说一句：破万卷：这是今天的聊天记录。`n点击确定后会复制这句投喂提示词；没有新内容时可以直接略过。"
+    $portAvailable = Test-EdgeDebugPort $Port
+    $message = Get-ReminderMessage $portAvailable
     $choice = [System.Windows.Forms.MessageBox]::Show(
         $message,
         '破万卷 · 今日投喂',
@@ -54,6 +86,22 @@ if ($PrintPrompt) {
     # 只打印投喂提示词：不弹窗、不创建计划任务，也不创建任何目录；提示词不含本机路径。
     [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
     Write-Output (Get-FeedPrompt)
+    exit 0
+}
+
+if ($PortCheckOnly) {
+    # 只探测端口并输出 JSON：不弹窗、不创建任何目录，供 run-daily 前检测与测试使用。
+    [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+    $available = Test-EdgeDebugPort $Port
+    Write-Output (@{ port = $Port; available = $available } | ConvertTo-Json -Compress)
+    exit 0
+}
+
+if ($PrintMessage) {
+    # 只打印提醒文案（含端口降级提示）：不弹窗、不创建计划任务，供测试与排障。
+    [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+    $available = Test-EdgeDebugPort $Port
+    Write-Output (Get-ReminderMessage $available)
     exit 0
 }
 

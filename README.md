@@ -2,10 +2,10 @@
 
 一个可安装的个人阅读分身 Skill：每天把你投喂的微信聊天导出 zip 消化掉——**先去重（批内＋跨天）→ 按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR）→ 合并一步写出不超过 400 字的日摘**，一天约 100 条在 30–60 分钟内完成。完整抽取与消化知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结，并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
 
-**公开演示 v0.2.3**：https://zhoujinq.github.io/po-wan-juan/  
+**公开演示 v1.0.0**：https://zhoujinq.github.io/po-wan-juan/  
 **Skill 目录**：[`po-wan-juan/`](po-wan-juan/) · **安装与启动**：[`docs/安装与启动.md`](docs/安装与启动.md)
 
-> 公开网站只是介绍与虚构演示，不处理真实记录。你的聊天、档案、评测集和知识库只保存在仓库之外的本地数据目录，不应上传到这个仓库。预览页为 v0.2.3 每日循环形态（一行投喂、≤400 字日摘、每周亲读）。
+> 公开网站只是介绍与虚构演示，不处理真实记录。你的聊天、档案、评测集和知识库只保存在仓库之外的本地数据目录，不应上传到这个仓库。预览页为 v1.0.0 每日循环形态（一行投喂、≤400 字日摘、每周亲读、健壮流水线与自检）。
 
 ## 它做什么
 
@@ -16,6 +16,9 @@
 - **中间产出只有四类**：原始投喂归档（每天 zip 的当天专用本地文件夹，永不进公开仓库）、逐条机器可读抽取（`memory/extracts/`）、每日 400 字日摘、每周 1000 字周总结。人类可见层只有日摘与周总结；抽取与证据进 `memory/`、`inbox/`、`archive/`、`notes/`，供你查阅，不主动推送。
 - **不假装读过**：无法访问、没有字幕、没有画面都如实标注；没有值得打断你的内容就直说没有。
 - **存放目录由你选定**：安装后在对话里指定一次本地存放目录，Agent 记住即可；可给建议，但由你选定后再用，不写死任何本机默认路径。
+- **v1.0.0 健壮流水线**：`run-daily` 一键跑完归档→去重→逐条抽取→日摘草稿→校验；幂等重跑、跨天去重、单条失败隔离（失败清单可见）、中断可续、单条超时与总预算、每次运行一份可读日志。
+- **v1.0.0 B站 CC 字幕**：优先 UP主上传的 CC，其次登录态 AI 字幕，再本地转写（若可用），都没有就标「无字幕」，每条写明用了哪一级。登录态默认经主 Edge 调试端口（9222）以 CDP 只在内存读取，cookie 绝不落盘、不入日志、不入仓库；端口未开且无已登录专用档时该条标「需B站登录/需开启Edge调试端口」，降级链继续、待办清单可见，绝不静默。
+- **v1.0.0 自检**：`doctor` 检查 Python、yt-dlp、浏览器锁库/加密与 B站登录态，并显示上次运行与失败清单。
 
 ## 获取与开始
 
@@ -36,16 +39,85 @@ python po-wan-juan/scripts/powanjuan.py init --root "<数据目录>" --timezone 
 python po-wan-juan/scripts/powanjuan.py start-daily --root "<数据目录>" --reminder-time "22:00"
 python po-wan-juan/scripts/powanjuan.py ingest --root "<数据目录>" --date 2026-11-28 --text "一条虚构测试记录"
 python po-wan-juan/scripts/powanjuan.py dedupe-items --file "<条目清单.jsonl>" --root "<数据目录>" --commit
+python po-wan-juan/scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<投喂.zip>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py validate-daily --file "<数据目录>/daily/2026-11-28.md"
 python po-wan-juan/scripts/powanjuan.py status --root "<数据目录>" --date 2026-11-28
+python po-wan-juan/scripts/powanjuan.py doctor --root "<数据目录>"
 python po-wan-juan/scripts/powanjuan.py stop-daily --root "<数据目录>"
 ```
 
 - `start-daily` / `stop-daily`：记录选择加入与退出，只写本地配置，不创建系统任务、不删除数据。
 - `dedupe-items`：条目清单是 JSONL（每行含 `id` 以及 `url`、`text`、`path` 之一）；默认只检查不写入，加 `--root` 与历史批次（跨天）比对，`--commit` 才记录。
+- `run-daily`：每日流水线；`--budget` 总预算秒数（默认 1800）、`--item-timeout` 单条超时（默认 90）。重跑同一命令即续跑：已完成跳过、失败重试、pending 补做。
+- `doctor`：依赖与登录态自检；`--skip-browser` 跳过浏览器检测。
+- `migrate-config`：旧数据目录升级到 v1.0.0 时补齐配置字段，不覆盖已有值。
 - `validate-daily`：校验第一个独立 `---` 前非空白字符 ≤400；只校字数，不强制固定小节。
 
-Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有使用者明确确认后才安装；`-ShowReminder` 预览弹窗，`-PrintPrompt` 只打印投喂提示词，`-Uninstall` 移除提醒且不删除个人数据。
+Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有使用者明确确认后才安装；`-ShowReminder` 预览弹窗，`-PrintPrompt` 只打印投喂提示词，`-PortCheckOnly` 只输出调试端口探测 JSON，`-PrintMessage` 打印完整提醒文案，`-Uninstall` 移除提醒且不删除个人数据。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时提醒文案明示「今天 B站 CC 因 Edge 未开调试端口而降级，运行 edge-debug-helper.ps1」，其余流程照常。
+
+## B站字幕：登录说明与排障（v1.0.0，方案B默认）
+
+**为什么不走 yt-dlp cookie 解密**：新版 Edge/Chrome 的 cookie 是 v20 应用绑定加密，且浏览器运行时 Cookies 库被独占锁；非管理员无法卷影复制。实测 `--cookies-from-browser edge/chrome` 均失败，因此固定走 CDP：让浏览器自己解密，工具经 `Network.getCookies` 在内存取登录态。
+
+**方案B（默认）：用你自己的主 Edge，一次性四步**
+
+1. 运行一键助手（普通用户权限即可）：
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File po-wan-juan\scripts\edge-debug-helper.ps1
+   ```
+
+2. 助手检测到 9222 未开时，会明确告知「需要重启 Edge 才能开启调试端口，会关闭当前所有 Edge 窗口；标签可经『启动时恢复上次会话』恢复」。**输入 Y 确认**（或加 `-Force` 表示已确认）后，它只正常关闭 Edge 主窗口并等待，绝不强杀进程；若后台进程（启动增强等）未退尽，会提示你手动关闭后重跑。
+3. Edge 带参重启后（同一份档案、同一份登录态），在 Edge 里确认 B站已登录；没登录就登录一次。
+4. 验证登录态：
+
+   ```bash
+   python po-wan-juan/scripts/bili_cc.py check
+   ```
+
+   看到 `login: true` 即完成。此后 `fetch`、`run-daily`、22:00 提醒都默认走 9222，无需再配置。
+
+为什么助手要建一个 junction：Edge 136+ 在有头模式下会**静默忽略**默认档案目录上的 `--remote-debugging-port`（本机 Edge 158 实测）。助手自动创建目录联接 `%LOCALAPPDATA%\PoWanJuan\edge-debug-profile` → 你真实的 Edge 档案目录（零复制、无需管理员），以该路径启动即绕过限制，登录态、扩展、历史全保留。
+
+**可选：桌面快捷方式**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File po-wan-juan\scripts\edge-debug-helper.ps1 -CreateShortcut
+```
+
+在桌面创建「Edge（破万卷调试）」快捷方式（带同样参数）。以后用这个快捷方式打开 Edge（须先确保 Edge 已完全关闭）；如果 Edge 已在普通模式运行，先运行助手。任务栏：右键该快捷方式 → 更多 → 固定到任务栏。
+
+**日常取字幕**（默认连 9222，`--connect-port` 可改，0=禁用主端口路径）：
+
+```bash
+python po-wan-juan/scripts/bili_cc.py fetch --url "<B站链接或BV号>" --out "<证据目录>"
+python po-wan-juan/scripts/bili_cc.py check
+python po-wan-juan/scripts/bili_cc.py detect
+```
+
+**方案A（可选兜底）：专用 Edge 档**
+
+不想改变主 Edge 的启动方式、或要完全无人值守时，可建专用档（独立 user-data-dir，不影响日常浏览器）：
+
+```bash
+python po-wan-juan/scripts/bili_cc.py login --profile-dir "<数据目录>/runtime/bili-edge-profile"
+```
+
+在弹出窗口扫码登录 B站后关闭。此后主端口连不上时，工具自动 headless 拉起该专用档兜底取登录态；**仅当该档已存在且已登录才启用**，未登录不启用、不新建档。配置项 `bili.profile_dir` 指向它即可。
+
+**降级与提醒**：主端口未开且无已登录专用档时，该条视频标「需B站登录/需开启Edge调试端口」，降级链继续（AI字幕→本地ASR→无字幕），标记写入抽取记录、运行日志与 `state/failures-<日期>.json` 的 `todo` 待办清单，`status`/`doctor` 可见；22:00 提醒文案也会明示降级与助手路径。开启端口/登录后重跑 `run-daily` 即可补 CC。
+
+**排障**：
+
+| 症状 | 原因与处理 |
+|---|---|
+| 助手报「超时：仍有 N 个 Edge 进程」 | 启动增强/后台扩展仍持有档案。右键任务栏 Edge 图标 →「关闭 Microsoft Edge」；或在 Edge 设置关闭「启动增强」与「关闭后继续运行后台扩展和应用」，再重跑助手。助手不会强杀进程。 |
+| 重启成功但端口仍不开 | 命令被转发给了残留实例，或 junction 未建成。完全关闭 Edge 后重跑助手；`-NoJunction` 仅供按字面默认档复核（Edge 158 有头已知无效）。 |
+| 9222 被别的程序占用 | 换端口：助手与 `fetch/check/detect` 都加 `-Port/--connect-port <新端口>`，并把数据目录 `config.json` 的 `bili.connect_port` 改成同值。 |
+| `check` 报 login=false | 主 Edge 未登录 B站或登录过期：在带调试端口的 Edge 里登录一次；用方案A则重跑 `login`。 |
+| 字幕清单为空 | 无登录拿不到字幕清单，或该视频没有 UP主 CC；登录态下再试 AI 字幕；都没有则标「无字幕」，可用 `--asr-cmd` 接本地转写。 |
+| 想直接读浏览器 Cookies 文件 | 不行：运行时独占锁（复制报 WinError 32），且 v20 应用绑定加密离线解不开；非管理员无法卷影复制。只走 CDP。 |
+| 隐私顾虑 | cookie 值只在进程内存；输出与日志只含登录与否。注意：9222 开着时本机任意进程都可经 CDP 读该档案 cookie（仅监听 127.0.0.1），这是方案B的已知代价；不用时可用普通方式重启 Edge 关闭端口。专用档目录含浏览器自身加密存储，属私有数据，不要提交或分享。 |
 
 ## 虚构示例
 
@@ -57,13 +129,13 @@ Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有�
 python -m unittest discover -s tests -v
 ```
 
-测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、技能文件完整性、虚构示例存在性，以及提醒脚本的一行 zip 投喂提示词（仅 Windows）。
+测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例。
 
 ## 项目结构
 
 ```text
 .
-├── index.html                 # GitHub Pages 公开入口（v0.2.3）；无后端、无外部运行依赖
+├── index.html                 # GitHub Pages 公开入口（v1.0.0）；无后端、无外部运行依赖
 ├── 破万卷.html                # 初始介绍页原稿，保留作历史记录
 ├── po-wan-juan/               # 可安装的完整 Skill
 │   ├── SKILL.md               # 产品主路径：选择加入 → zip 投喂 → 去重 → 消化 → 日摘/记忆/档案

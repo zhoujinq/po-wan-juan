@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""破万卷：无第三方依赖的本地初始化、归档、去重、选择加入、周计算与输出校验工具。"""
+"""破万卷 v1.0.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检与输出校验工具。"""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import importlib.util
+import io
 import json
 import re
+import shutil
+import subprocess
 import sys
+import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -18,8 +24,11 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
+VERSION = "1.0.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
+DEFAULT_BUDGET_SECONDS = 1800
+DEFAULT_ITEM_TIMEOUT = 90
 
 
 def emit(data: dict) -> None:
@@ -665,21 +674,512 @@ def command_status(args: argparse.Namespace) -> int:
         "notes": root / "notes" / f"{day.isoformat()}.md",
         "daily": root / "daily" / f"{day.isoformat()}.md",
     }
+    extracts_dir = root / "memory" / "extracts" / day.isoformat()
+    extracts_count = len(list(extracts_dir.glob("*.json"))) if extracts_dir.is_dir() else 0
+    last_run = latest_run_state(root)
+    failures = None
+    failures_file = root / "state" / f"failures-{day.isoformat()}.json"
+    if failures_file.exists():
+        try:
+            failures = json.loads(failures_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
     emit({
         "ok": config_file.exists(),
+        "version": VERSION,
         "root": str(root),
         "date": day.isoformat(),
         "profile_confirmed": bool(config.get("profile_confirmed", False)),
         "feed_format": config.get("feed_format", "text"),
         "daily_loop": daily_loop_state(config),
         "files": {name: {"path": str(path), "exists": path.exists()} for name, path in paths.items()},
+        "extracts": {"dir": str(extracts_dir), "count": extracts_count},
+        "last_run": last_run,
+        "failures": failures,
         "week": week_info(day, root),
     })
     return 0 if config_file.exists() else 1
 
 
+# ---- v1.0.0：每日流水线 run-daily / 自检 doctor / 配置迁移 ----
+
+def load_sibling(name: str):
+    """按文件位置加载同目录脚本模块（fetch_article / bili_cc），便于测试替换。"""
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"pwj_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def call_captured(function, **kwargs) -> tuple[int, dict]:
+    """在进程内调用另一命令并捕获其 JSON 输出（不污染本命令 stdout）。"""
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = function(argparse.Namespace(**kwargs))
+    return code, json.loads(buffer.getvalue())
+
+
+class RunLogger:
+    """每次运行一份可读日志：步骤、每条结果、耗时与预算；绝不写 cookie。"""
+
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        self.handle = path.open("a", encoding="utf-8", newline="\n")
+
+    def log(self, message: str) -> None:
+        stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
+        self.handle.write(f"[{stamp}] {message}\n")
+        self.handle.flush()
+
+    def close(self) -> None:
+        self.handle.close()
+
+
+def bili_settings(root: Path, config: dict) -> dict:
+    bili = dict(config.get("bili") or {})
+    bili.setdefault("profile_dir", str(root / "runtime" / "bili-edge-profile"))
+    bili.setdefault("connect_port", 9222)  # 方案B默认：主 Edge 调试端口（第2轮 t43u 决定）
+    bili.setdefault("prefer", "cc")
+    return bili
+
+
+def extract_path(root: Path, day: date, item_id: str) -> Path:
+    return root / "memory" / "extracts" / day.isoformat() / f"{item_id}.json"
+
+
+def write_extract(root: Path, day: date, item: dict, payload: dict) -> Path:
+    path = extract_path(root, day, item["id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "id": item["id"],
+        "date": day.isoformat(),
+        "type": item.get("type"),
+        "carrier": item.get("carrier"),
+        "title": item.get("title") or payload.get("title") or "",
+        "source": item.get("url") or item.get("path") or "用户输入",
+        "message_time": item.get("message_time"),
+        "status": payload.get("status", "未读全文"),
+        "tool": payload.get("tool", "powanjuan.py run-daily"),
+        "text": payload.get("text", ""),
+        "evidence": payload.get("evidence", []),
+        "evidence_files": payload.get("evidence_files", []),
+        "limits": payload.get("limits", ""),
+        "extracted_at": datetime.now(timezone.utc).isoformat(),
+    }
+    for key in ("subtitle_level", "subtitle_lan", "subtitle_chars", "first_id", "error",
+                "needs_action", "login_path"):
+        if key in payload:
+            record[key] = payload[key]
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def extract_one_item(root: Path, day: date, item: dict, config: dict,
+                     item_timeout: float, fa, bc) -> dict:
+    """单条轻量抽取。任何异常向上抛，由 run-daily 隔离并记失败清单。"""
+    kind = item.get("type")
+    evidence_dir = root / "archive" / day.isoformat() / "evidence" / item["id"]
+    if kind == "note":
+        return {
+            "status": "用户原文", "tool": "run-daily（原样保留）",
+            "text": item.get("text", ""),
+            "evidence": [f"消息时间 {item.get('message_time') or '未知'}；来源 {item.get('source_file', '')}"],
+            "limits": "",
+        }
+    if kind in ("image", "file"):
+        rel = item.get("path", "")
+        abs_path = root / "inbox" / day.isoformat() / "解压" / rel
+        return {
+            "status": "未读全文", "tool": "run-daily（登记附件）",
+            "text": "",
+            "evidence": [f"附件相对路径 {rel}"],
+            "evidence_files": [str(abs_path)] if abs_path.exists() else [],
+            "limits": "脚本无视觉/文件解析能力：待宿主 Agent 识图或按范围抽取；原件已归档。",
+        }
+    if kind == "link":
+        url = item.get("url", "")
+        carrier = item.get("carrier", "")
+        if carrier == "B站视频":
+            bili = bili_settings(root, config)
+            profile = Path(bili["profile_dir"]) if bili.get("profile_dir") else None
+            result = bc.fetch_subtitle(
+                url, evidence_dir, profile_dir=profile,
+                connect_port=bili.get("connect_port"), prefer=bili.get("prefer", "cc"),
+                timeout=item_timeout,
+            )
+            level = result.get("level", "none")
+            if not result.get("ok"):
+                raise RuntimeError(f"B站取数失败：{result.get('error')}")
+            text = ""
+            if result.get("text_file"):
+                text = Path(result["text_file"]).read_text(encoding="utf-8")
+            status = {
+                "cc": "全文已读（UP主CC字幕）",
+                "ai": "全文已读（AI字幕）",
+                "asr": "全文已读（本地转写）",
+                "none": "未读声音/未读全文（无字幕）",
+            }[level]
+            needs = result.get("needs_action")
+            limits = "" if level != "none" else "CC/AI/ASR 均不可得；未看画面。"
+            if needs:
+                # 可见降级：该条明确标注，降级链仍继续，绝不静默
+                status += "｜需B站登录/需开启Edge调试端口"
+                limits = (limits + " " if limits else "") + (
+                    "需B站登录/需开启Edge调试端口：运行 po-wan-juan\\scripts\\edge-debug-helper.ps1"
+                    "（需确认重启 Edge）或在主 Edge 登录 B站后，重跑 run-daily 可补 CC。"
+                )
+            return {
+                "status": status, "tool": result.get("tool", "bili_cc.py"),
+                "title": result.get("title") or item.get("title", ""),
+                "text": text,
+                "evidence": [f"BV={result.get('bvid')} cid={result.get('cid')}；字幕级别={level}；语言={result.get('lan')}"],
+                "evidence_files": [p for p in (result.get("subtitle_file"), result.get("text_file")) if p],
+                "limits": limits,
+                "subtitle_level": level, "subtitle_lan": result.get("lan"),
+                "subtitle_chars": result.get("chars", 0),
+                "needs_action": needs, "login_path": result.get("login_path"),
+            }
+        if carrier == "视频号":
+            return {
+                "status": "无法访问", "tool": "run-daily（载体判定）",
+                "text": "", "evidence": [url], "evidence_files": [],
+                "limits": "视频号链接通常只能在微信内打开；请使用者提供录屏或视频文件。",
+            }
+        html = fa.fetch_html(url, timeout=int(item_timeout))
+        parsed = fa.parse_article_html(html, url)
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        (evidence_dir / "raw.html").write_text(html, encoding="utf-8")
+        (evidence_dir / "text.txt").write_text(parsed["title"] + "\n\n" + parsed["text"], encoding="utf-8")
+        (evidence_dir / "images.json").write_text(json.dumps(parsed["images"], ensure_ascii=False, indent=2), encoding="utf-8")
+        has_text = bool(parsed["text"].strip())
+        return {
+            "status": "全文已读" if has_text else "仅摘要",
+            "tool": "fetch_article.py（标准库）",
+            "title": parsed["title"] or item.get("title", ""),
+            "text": parsed["text"],
+            "evidence": [f"正文 {len(parsed['text'])} 字；图 {len(parsed['images'])} 张；raw.html 已归档"],
+            "evidence_files": [str(evidence_dir / "raw.html"), str(evidence_dir / "text.txt")],
+            "limits": "" if has_text else "页面无可抽正文（可能登录墙/纯图帖）；未看画面。",
+        }
+    return {"status": "未读全文", "text": "", "limits": f"未知条目类型 {kind}"}
+
+
+def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict) -> str:
+    """无人值守时的诚实日摘草稿：说清今天读到什么、带来源链接；Agent 可再精修。"""
+    readable = [e for e in extracts if str(e.get("status", "")).startswith("全文已读") and e.get("source", "").startswith("http")]
+    lines = [f"# {day.isoformat()} · 日摘", ""]
+    intro = (
+        f"今天处理投喂 {stats['total']} 条，唯一 {stats['unique']} 条，"
+        f"完整抽取 {stats['read']} 条，失败 {stats['failed']} 条。"
+    )
+    if readable:
+        intro += "最值得先看的："
+    else:
+        intro += "今天没有值得打断你的内容。"
+    lines.append(intro)
+    for index, item in enumerate(readable[:3], start=1):
+        title = (item.get("title") or "无标题").strip()[:40]
+        lines.append(f"{index}. 《{title}》 {item['source']}")
+    body = "\n".join(lines)
+    while len(re.sub(r"\s+", "", body)) > DAILY_LIMIT and len(readable) > 0:
+        readable.pop()
+        lines = [f"# {day.isoformat()} · 日摘", "", intro]
+        for index, item in enumerate(readable[:3], start=1):
+            title = (item.get("title") or "无标题").strip()[:40]
+            lines.append(f"{index}. 《{title}》 {item['source']}")
+        body = "\n".join(lines)
+    sources = "\n".join(
+        f"- [{e['id']}] 《{(e.get('title') or '无标题').strip()[:40]}》 {e.get('source', '')}"
+        for e in extracts if str(e.get("status", "")).startswith("全文已读")
+    ) or "- 今天没有完整抽取的条目。"
+    return (
+        body + "\n\n---\n\n## 来源\n" + sources
+        + "\n\n## 处理说明\n"
+        + f"- 收到{stats['total']}条；唯一{stats['unique']}；重复{stats['duplicate']}；"
+        + f"完整抽取{stats['read']}；失败{stats['failed']}；耗时{stats['elapsed']}秒。\n"
+        + "- 本草稿由 run-daily 自动生成；失败与限制见 logs/ 与 state/failures。\n"
+    )
+
+
+def command_run_daily(args: argparse.Namespace) -> int:
+    root = root_path(args.root)
+    config = load_config(root)
+    day = parse_day(args.date, root)
+    budget = float(args.budget)
+    item_timeout = float(args.item_timeout)
+    started = time.monotonic()
+    stamp = datetime.now().astimezone().strftime("%H%M%S")
+    logger = RunLogger(root / "logs" / f"run-{day.isoformat()}-{stamp}.log")
+    state_file = root / "state" / f"run-{day.isoformat()}.json"
+    failures_file = root / "state" / f"failures-{day.isoformat()}.json"
+    run_state = {"date": day.isoformat(), "items": {}, "runs": 0}
+    if state_file.exists():
+        try:
+            run_state = json.loads(state_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            pass
+    run_state["runs"] = int(run_state.get("runs", 0)) + 1
+    run_state["started_at"] = datetime.now(timezone.utc).isoformat()
+    run_state["budget_seconds"] = budget
+    logger.log(f"run-daily 开始 date={day.isoformat()} budget={budget:.0f}s item_timeout={item_timeout:.0f}s 第{run_state['runs']}次运行")
+
+    fa = load_sibling("fetch_article")
+    bc = load_sibling("bili_cc")
+
+    def save_state():
+        run_state["updated_at"] = datetime.now(timezone.utc).isoformat()
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(json.dumps(run_state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+    # ① 投喂归档（幂等：同 zip 重跑只报 duplicate）
+    if args.zip:
+        code, ingest = call_captured(command_ingest_zip, root=str(root), zip=args.zip, date=day.isoformat())
+        if code != 0:
+            logger.log(f"步骤① ingest-zip 失败：{ingest.get('error')}")
+            emit({"ok": False, "error": ingest.get("error"), "log": str(logger.path)})
+            logger.close()
+            return 1
+        logger.log(f"步骤① ingest-zip：duplicate={ingest.get('duplicate')} sha256={ingest.get('sha256', '')[:12]}…")
+
+    # ② 条目清单
+    items_file = root / "state" / f"items-{day.isoformat()}.jsonl"
+    items = read_jsonl(items_file)
+    if not items:
+        logger.log("步骤② 无条目：请先 ingest-zip 投喂。")
+        emit({"ok": False, "error": "当天没有条目清单，请先投喂 zip。", "log": str(logger.path)})
+        logger.close()
+        return 1
+
+    # ③ 去重（批内＋跨天）；自登记（first_id==自身）视为已处理过，进入续跑判定
+    code, dedupe = call_captured(command_dedupe_items, file=str(items_file), root=str(root), commit=True)
+    if code != 0:
+        logger.log(f"步骤③ 去重失败：{dedupe.get('error')}")
+        emit({"ok": False, "error": dedupe.get("error"), "log": str(logger.path)})
+        logger.close()
+        return 1
+    by_id = {item["id"]: item for item in items}
+    dup_self = [d for d in dedupe["duplicates"] if d["first_id"] == d["id"]]
+    dup_other = [d for d in dedupe["duplicates"] if d["first_id"] != d["id"]]
+    process_ids = list(dedupe["unique_ids"]) + [d["id"] for d in dup_self]
+    logger.log(
+        f"步骤②③ 条目{len(items)}；唯一{len(dedupe['unique_ids'])}；"
+        f"批内/跨天重复{len(dup_other)}；自登记续跑{len(dup_self)}"
+    )
+    for dup in dup_other:
+        item = by_id.get(dup["id"])
+        if item and not extract_path(root, day, dup["id"]).exists():
+            write_extract(root, day, item, {
+                "status": "重复", "tool": "dedupe-items（批内＋跨天）",
+                "text": "", "first_id": dup["first_id"],
+                "evidence": [f"与 {dup['first_id']} 同键（{dup['key_kind']}），保留首次来源，不重复抓取。"],
+                "limits": "",
+            })
+
+    # ④ 逐条抽取：已完成跳过（幂等/续跑），单条失败隔离，预算用尽即停
+    processed = skipped_done = failed = pending = 0
+    for item_id in process_ids:
+        item = by_id.get(item_id)
+        if item is None:
+            continue
+        target = extract_path(root, day, item_id)
+        prior = run_state["items"].get(item_id, {})
+        if target.exists() and prior.get("status") != "failed":
+            skipped_done += 1
+            run_state["items"][item_id] = {"status": "done", "seconds": prior.get("seconds", 0), "resumed": True}
+            continue
+        if time.monotonic() - started > budget:
+            pending += 1
+            run_state["items"][item_id] = {"status": "pending"}
+            continue
+        item_started = time.monotonic()
+        try:
+            payload = extract_one_item(root, day, item, config, item_timeout, fa, bc)
+            write_extract(root, day, item, payload)
+            seconds = round(time.monotonic() - item_started, 2)
+            run_state["items"][item_id] = {"status": "done", "seconds": seconds}
+            processed += 1
+            extra = f" level={payload['subtitle_level']} lan={payload.get('subtitle_lan')}" if "subtitle_level" in payload else ""
+            logger.log(f"{item_id} {item.get('type')} {item.get('carrier', '')} → {payload['status']}{extra} {seconds}s")
+        except Exception as exc:  # 单条失败隔离：不影响其余条目
+            seconds = round(time.monotonic() - item_started, 2)
+            error = f"{type(exc).__name__}: {exc}"
+            write_extract(root, day, item, {
+                "status": "无法访问", "tool": "run-daily", "text": "",
+                "error": error, "evidence": [item.get("url") or item.get("path") or ""],
+                "limits": "单条失败已隔离；重跑 run-daily 会重试本条。",
+            })
+            run_state["items"][item_id] = {"status": "failed", "seconds": seconds, "error": error}
+            failed += 1
+            logger.log(f"{item_id} {item.get('type')} {item.get('carrier', '')} → 失败（已隔离）：{error} {seconds}s")
+        save_state()
+
+    # ⑤ 失败清单（始终落盘，空也要可见）
+    failures = [
+        {"id": item_id, **info}
+        for item_id, info in run_state["items"].items()
+        if info.get("status") == "failed"
+    ]
+    failures_file.parent.mkdir(parents=True, exist_ok=True)
+    failures_file.write_text(json.dumps({"date": day.isoformat(), "failures": failures}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+    # ⑥ 日摘：只在缺失时生成草稿（幂等，不覆盖 Agent 精修稿）
+    daily_file = root / "daily" / f"{day.isoformat()}.md"
+    daily_created = False
+    extracts_today = []
+    for path in sorted((root / "memory" / "extracts" / day.isoformat()).glob("*.json")):
+        try:
+            extracts_today.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            continue
+    stats = {
+        "total": len(items), "unique": len(process_ids), "duplicate": len(dup_other),
+        "read": sum(1 for e in extracts_today if str(e.get("status", "")).startswith("全文已读")),
+        "failed": len(failures), "elapsed": round(time.monotonic() - started, 1),
+    }
+    # 可见降级待办：含本次与续跑跳过的已标记条目（幂等重建）
+    todo = [
+        {"id": e["id"], "action": e["needs_action"],
+         "hint": "运行 po-wan-juan\\scripts\\edge-debug-helper.ps1（需确认重启 Edge）或在主 Edge 登录 B站后重跑 run-daily"}
+        for e in extracts_today if e.get("needs_action")
+    ]
+    failures_file.write_text(json.dumps(
+        {"date": day.isoformat(), "failures": failures, "todo": todo},
+        ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    if todo:
+        logger.log(f"待办：{len(todo)} 条标「需B站登录/需开启Edge调试端口」，降级链已继续（AI字幕→本地ASR→无字幕）；开启端口/登录后重跑可补 CC。")
+    if not daily_file.exists():
+        daily_file.parent.mkdir(parents=True, exist_ok=True)
+        daily_file.write_text(auto_daily_draft(root, day, extracts_today, stats), encoding="utf-8")
+        daily_created = True
+    code, validation = call_captured(command_validate_daily, file=str(daily_file), limit=DAILY_LIMIT)
+
+    # ⑦ notes：只在缺失时写（不覆盖历史记录）
+    notes_file = root / "notes" / f"{day.isoformat()}.md"
+    if not notes_file.exists():
+        notes_file.parent.mkdir(parents=True, exist_ok=True)
+        notes_file.write_text(
+            f"# {day.isoformat()} · 处理清单\n\n"
+            f"- 收到 {stats['total']} 条；唯一 {stats['unique']}；批内/跨天重复 {stats['duplicate']}。\n"
+            f"- 完整抽取 {stats['read']}；失败 {stats['failed']}；耗时 {stats['elapsed']} 秒。\n"
+            f"- 日志：{logger.path}\n- 失败清单：{failures_file}\n",
+            encoding="utf-8",
+        )
+
+    elapsed = round(time.monotonic() - started, 1)
+    run_state["finished_at"] = datetime.now(timezone.utc).isoformat()
+    run_state["last_elapsed_seconds"] = elapsed
+    save_state()
+    logger.log(
+        f"预算报告：已用 {elapsed}s / {budget:.0f}s；本次处理 {processed}；跳过已完成 {skipped_done}；"
+        f"失败 {failed}；待续 {pending}"
+    )
+    if pending:
+        logger.log(f"预算用尽：剩余 {pending} 条标记 pending，重跑 run-daily 只补未完成项。")
+    logger.log(f"run-daily 结束 elapsed={elapsed}s daily={daily_file.name} created={daily_created} validate_ok={validation['ok']}")
+    logger.close()
+    emit({
+        "ok": True, "version": VERSION, "date": day.isoformat(),
+        "total": stats["total"], "unique": stats["unique"], "duplicate_cross": stats["duplicate"],
+        "processed": processed, "skipped_done": skipped_done, "failed": failed, "pending": pending,
+        "todo": len(todo),
+        "read_full": stats["read"], "elapsed_seconds": elapsed, "budget_seconds": budget,
+        "daily": str(daily_file), "daily_created": daily_created, "daily_valid": validation["ok"],
+        "failures_file": str(failures_file), "log": str(logger.path), "run_state": str(state_file),
+        "resume": "重跑同一命令即可续跑：已完成条目跳过，失败条目重试，pending 条目补做。",
+    })
+    return 0
+
+
+def latest_run_state(root: Path) -> dict | None:
+    candidates = sorted((root / "state").glob("run-*.json"))
+    if not candidates:
+        return None
+    try:
+        return json.loads(candidates[-1].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def command_doctor(args: argparse.Namespace) -> int:
+    root = root_path(args.root)
+    config = load_config(root)
+    checks: dict = {"python": {"ok": True, "version": sys.version.split()[0]}}
+    ytdlp = shutil.which("yt-dlp")
+    if ytdlp:
+        try:
+            completed = subprocess.run([ytdlp, "--version"], capture_output=True, text=True, timeout=20)
+            checks["yt_dlp"] = {"ok": completed.returncode == 0, "version": completed.stdout.strip()}
+        except Exception as exc:
+            checks["yt_dlp"] = {"ok": False, "error": str(exc)}
+    else:
+        checks["yt_dlp"] = {"ok": False, "hint": "未安装 yt-dlp（仅诊断用；B站字幕走 CDP，不依赖它）"}
+    hints: list[str] = []
+    if not args.skip_browser:
+        bc = load_sibling("bili_cc")
+        bili = bili_settings(root, config)
+        profile = Path(bili["profile_dir"]) if bili.get("profile_dir") else None
+        detection = bc.detect_browsers(profile, bili.get("connect_port"))
+        checks["browsers"] = detection.get("browsers", {})
+        hints.extend(detection.get("hints", []))
+        login = detection.get("dedicated_login") or {}
+        checks["bili_login"] = login
+        if not login.get("login"):
+            hints.append(
+                "B站登录态不可用：运行 po-wan-juan\\scripts\\edge-debug-helper.ps1 开启主 Edge 调试端口"
+                "（需确认重启 Edge），并在 Edge 里确认 B站已登录；方案A兜底需先 bili_cc.py login --profile-dir <专用档>。"
+            )
+    last_run = latest_run_state(root)
+    failures = None
+    if last_run:
+        failures_file = root / "state" / f"failures-{last_run.get('date')}.json"
+        if failures_file.exists():
+            try:
+                failures = json.loads(failures_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                pass
+    emit({
+        "ok": all(c.get("ok", True) for c in checks.values() if isinstance(c, dict)),
+        "version": VERSION, "root": str(root), "checks": checks,
+        "last_run": last_run, "failures": failures, "hints": hints,
+    })
+    return 0
+
+
+def command_migrate_config(args: argparse.Namespace) -> int:
+    """补齐 v1.0.0 所需配置字段；不覆盖已有值，不删除任何字段。"""
+    root = root_path(args.root)
+    config = load_config(root)
+    added = []
+    if config.get("version") != VERSION:
+        config["version"] = VERSION
+        added.append("version")
+    for key, default in (("feed_format", "zip"), ("schema_version", SCHEMA_VERSION)):
+        if key not in config:
+            config[key] = default
+            added.append(key)
+    if "daily_loop" not in config:
+        config["daily_loop"] = dict(DAILY_LOOP_DEFAULTS)
+        added.append("daily_loop")
+    if "bili" not in config:
+        config["bili"] = {
+            "profile_dir": str(root / "runtime" / "bili-edge-profile"),
+            "connect_port": 9222, "prefer": "cc",
+        }
+        added.append("bili")
+    elif config["bili"].get("connect_port") is None:
+        # 第2轮 t43u：方案B（主 Edge CDP 9222）为默认；null 视为未设置，补默认值
+        config["bili"]["connect_port"] = 9222
+        added.append("bili.connect_port")
+    save_config(root, config)
+    emit({"ok": True, "version": VERSION, "added": added, "config": str(root / "config.json")})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="破万卷本地数据工具")
+    parser = argparse.ArgumentParser(description=f"破万卷本地数据工具 v{VERSION}")
+    parser.add_argument("--version", action="version", version=VERSION)
     sub = parser.add_subparsers(dest="command", required=True)
 
     init = sub.add_parser("init", help="初始化个人数据目录，不覆盖已有文件")
@@ -736,10 +1236,27 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--limit", type=int, default=DAILY_LIMIT)
     validate.set_defaults(func=command_validate_daily)
 
-    status = sub.add_parser("status", help="检查当天文件、档案确认状态和周信息")
+    status = sub.add_parser("status", help="检查当天文件、档案确认状态、上次运行与失败清单")
     status.add_argument("--root", required=True)
     status.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
     status.set_defaults(func=command_status)
+
+    run_daily = sub.add_parser("run-daily", help="每日流水线：归档→去重→逐条抽取→日摘草稿（幂等、可续跑、失败隔离、有预算）")
+    run_daily.add_argument("--root", required=True)
+    run_daily.add_argument("--zip", help="当天投喂 zip；已归档的同 zip 重跑只报 duplicate")
+    run_daily.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    run_daily.add_argument("--budget", type=float, default=DEFAULT_BUDGET_SECONDS, help="本次运行总预算（秒），默认 1800")
+    run_daily.add_argument("--item-timeout", type=float, default=DEFAULT_ITEM_TIMEOUT, help="单条抽取超时（秒），默认 90")
+    run_daily.set_defaults(func=command_run_daily)
+
+    doctor = sub.add_parser("doctor", help="自检：Python/yt-dlp/浏览器锁库与加密/B站登录态/上次运行/失败清单")
+    doctor.add_argument("--root", required=True)
+    doctor.add_argument("--skip-browser", action="store_true", help="跳过浏览器检测（更快）")
+    doctor.set_defaults(func=command_doctor)
+
+    migrate = sub.add_parser("migrate-config", help="补齐 v1.0.0 配置字段（不覆盖已有值）")
+    migrate.add_argument("--root", required=True)
+    migrate.set_defaults(func=command_migrate_config)
     return parser
 
 

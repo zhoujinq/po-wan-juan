@@ -1,6 +1,10 @@
+import http.server
+import json
 import os
+import socket
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -69,6 +73,56 @@ class ReminderPromptTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8-sig")
         self.assertIn("[string]$Time = '22:00'", text)
         self.assertIn("$TaskName = '破万卷-每日投喂提醒'", text)
+
+    def _run(self, *args):
+        return subprocess.run(
+            [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(SCRIPT), *args],
+            capture_output=True, text=True, encoding="utf-8", timeout=90,
+        )
+
+    def test_port_check_only_outputs_json_without_side_effects(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        completed = self._run("-PortCheckOnly", "-Port", str(port))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        data = json.loads(completed.stdout)
+        self.assertEqual(data["port"], port)
+        self.assertFalse(data["available"])
+
+    def test_print_message_degraded_when_port_closed(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        completed = self._run("-PrintMessage", "-Port", str(port))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("今天 B站 CC 因 Edge 未开调试端口而降级", completed.stdout)
+        self.assertIn("edge-debug-helper.ps1", completed.stdout)
+        self.assertIn("其余流程照常", completed.stdout)
+        self.assertIn("破万卷：这是今天的聊天记录", completed.stdout)
+
+    def test_print_message_no_degrade_when_port_open(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b'{"Browser":"Fake/158.0"}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            completed = self._run("-PrintMessage", "-Port", str(server.server_address[1]))
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertNotIn("【B站字幕降级】", completed.stdout)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

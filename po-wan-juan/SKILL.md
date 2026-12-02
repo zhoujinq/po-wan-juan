@@ -3,7 +3,7 @@ name: po-wan-juan
 description: 破万卷：使用者明确说「启动每天破万卷」后才进入每日循环——每晚接收当天微信聊天导出 zip，先去重（批内＋跨天，硬性），再按载体分给 5–10 个并行子 Agent 做轻量抽取（公众号纯文/图文/纯图、贴图、视频号、Bilibili 与其他视频：正文/字幕/OCR 等机器可读文本），最后合并一步写出不超过 400 字的日摘；完整抽取与消化知识写入 Agent 记忆，原始投喂与证据落盘本地档案；每周另给约 1000 字周总结并推荐一篇值得亲读的文章。面向人的输出只有日摘和周总结。也支持单篇轻量抽取。用户提到“破万卷”“启动每天破万卷”“停止每天破万卷”“每日投喂”“zip 投喂”“阅读聊天记录”“读一篇/一本书/一个视频”“每周亲读”，或安装、预览、卸载每日 22 点提醒时使用。
 ---
 
-# 破万卷
+# 破万卷（v1.0.0）
 
 降低筛选与阅读成本，把关键阅读和最终判断留给用户。**易用性第一**：一句明确的话启动、每天丢一个 zip、在 30–60 分钟内看到一段不超过 400 字的短输出。面向使用者的输出只有**每日日摘（≤400 字）**与**每周周总结（约 1000 字＋一篇亲读推荐）**。个人档案只是可阅读、可修改、可回滚的文件，不是训练完成的模型或真人意识。
 
@@ -82,6 +82,8 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 
    同一链接、同一段文字、同一附件只算一条；与历史批次（跨天）重复的同样跳过，保留首次来源并建立关联。去重结果落盘 `notes/`，可核验。
 3. **并行轻量抽取**：把唯一条目按载体分给 5–10 个子 Agent（宿主不支持时主 Agent 并行分批执行同一契约），按 `references/carrier-workflows.md` 每条只抽取机器可读文本：公众号/网页用 `scripts/fetch_article.py`（标准库抓正文与图链），纯文/图文/纯图与贴图做识图（OCR 或视觉）；视频号、Bilibili（优先 CC 字幕或等价字幕途径）与其他视频自动尝试拉字幕并看关键帧。**无法访问、没有字幕、没有画面时如实标注，不假装读过或看过。** 抽取结果写 `memory/extracts/YYYY-MM-DD/<条目ID>.json`，证据写 `archive/YYYY-MM-DD/evidence/`。
+
+   脚本化流水线（v1.0.0）：`python scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<投喂.zip>" --date YYYY-MM-DD` 一次完成归档→去重→逐条抽取（文章/B站字幕/随笔/附件登记）→日摘草稿→校验。它幂等（同 zip 重跑产物不翻倍）、跨天去重、单条失败隔离并落盘失败清单、中断可续（`state/run-<date>.json` 断点）、单条超时与总预算（默认 1800 秒），每次运行写一份可读日志到 `logs/`。贴图识图、视频关键帧与日摘精修仍由 Agent 按同一契约补做；run-daily 不覆盖已存在的日摘。
 4. **合并一步写日摘**：主 Agent 读全部抽取结果，一次性写出 `daily/YYYY-MM-DD.md`：第一个独立 `---` 前非空白字符 ≤400，短而清楚，说今天最值得知道的几件事即可，不强制固定小节；同时把完整消化知识汇总为 `memory/digest-YYYY-MM-DD.md`，成长候选写 `memory/candidates-YYYY-MM-DD.md`。
 5. **校验再交付**：
 
@@ -146,8 +148,19 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - 安装或更新：`powershell -ExecutionPolicy Bypass -File scripts/windows-reminder.ps1 -DataRoot "<使用者选定的目录>" -Time "22:00"`
 - 立即预览：加 `-ShowReminder`；只显示弹窗并复制投喂提示词，不创建任务。
 - 只看提示词：加 `-PrintPrompt`；只打印一行投喂提示词，不弹窗、不建任务、不写死路径。
+- 端口检测：加 `-PortCheckOnly` 只输出 `{port, available}` JSON；加 `-PrintMessage` 打印完整提醒文案（含降级提示）。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时文案明示「今天 B站 CC 因 Edge 未开调试端口而降级，运行 edge-debug-helper.ps1」，其余流程照常。
 - 卸载：加 `-Uninstall`；只移除提醒任务，不删除用户数据。
 - 脚本为当前登录用户创建任务，无需管理员；电脑关机时无法在 22:00 弹窗，系统会在条件允许时补跑。安装失败须如实报告。
+
+## B站字幕与登录态（v1.0.0，方案B默认）
+
+- **固定路线**：不走 yt-dlp cookie 解密（本机实测：Edge 独占锁、Edge/Chrome 均为 v20 应用绑定加密，离线解不开）。用 `scripts/bili_cc.py` 经 CDP 让浏览器自己解密，`Network.getCookies` 取登录 cookie，**只在进程内存使用**，随后调字幕 API。
+- **方案B（默认）＝主 Edge 调试端口**：`fetch`/`check`/`detect` 默认连 `127.0.0.1:9222`（`--connect-port` 可改，0=禁用）。Edge 需带调试端口启动：运行 `scripts/edge-debug-helper.ps1`，它先明确告知「需重启 Edge、会关闭当前所有 Edge 窗口、标签可经恢复上次会话找回」，**必须使用者确认（Y/N 或 -Force）**才只正常关闭主窗口（CloseMainWindow）并等待，超时提示手动关，绝不强杀进程；随后以同一份真实档案带 `--remote-debugging-port=9222 --restore-last-session` 重启。实测 Edge 136+ 有头模式会静默忽略默认档的调试开关，helper 自动建目录 junction（指向同一份真实档案，零复制、无需管理员）换路径表象绕过，登录态保留。可选 `-CreateShortcut` 在桌面建「Edge（破万卷调试）」快捷方式，以后用它打开 Edge（须先完全关闭 Edge）。
+- **方案A（可选兜底）＝专用档**：仅当专用档目录已存在且已登录时启用——headless 拉起该档取 cookie；未登录不启用、不新建档。一次性登录：`python scripts/bili_cc.py login --profile-dir "<数据目录>/runtime/bili-edge-profile"`，弹窗扫码后关闭。适合不想改变主 Edge 启动方式或无人值守场景。
+- **可见降级**：主端口连不上且无已登录专用档时，该条标「需B站登录/需开启Edge调试端口」，降级链继续（AI字幕→本地ASR→无字幕）；标记进抽取记录、日志与失败/待办清单（`state/failures-<date>.json` 的 `todo`），`status`/`doctor` 可见，绝不静默。开启端口/登录后重跑 run-daily 可补 CC。
+- **字幕配方**：view→cid；player/v2→subtitles[]；`lan` 非 `ai-` 前缀为 UP主 CC，`ai-` 前缀为 AI 字幕。降级链：CC → 登录态 AI 字幕 → 本地 ASR（若可用，`--asr-cmd`）→ 标「无字幕」；每条视频的结果与日志写明用了哪一级，绝不静默失败。
+- **安全不变量**：cookie 值绝不写入任何文件、日志、仓库或对话；输出只含登录与否、来源与字幕统计；异常文本按已知 cookie 值脱敏。浏览器自身的加密存储是浏览器登录的固有行为，工具不读取、不导出。
+- **自检**：`bili_cc.py detect` 识别 Edge/Chrome 锁库与 v20 加密并给明确提示；`bili_cc.py check` 只报登录态有无；`powanjuan.py doctor` 汇总 Python/yt-dlp/浏览器/登录态/上次运行/失败清单。
 
 ## 本地工具
 
@@ -160,8 +173,15 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - `ingest-zip`：归档每日投喂 zip 到当天专用文件夹、安全解压、文字原样落盘并拆条生成 `state/items-<date>.jsonl`；按 zip SHA-256 跳过重复投喂。
 - `dedupe-items`：条目级去重（批内＋跨天），默认只检查不写入，`--root` 比对历史、`--commit` 才记录。
 - `validate-daily`：校验日摘字数（第一个独立 `---` 前非空白字符 ≤400）；只校字数，不强制固定小节。
-- `week`、`status`：ISO 周计算与状态检查（含每日循环状态）。
+- `week`、`status`：ISO 周计算与状态检查（含每日循环状态、上次运行、失败清单与当天抽取数）。
+- `run-daily`（v1.0.0）：每日流水线一键执行；幂等、跨天去重、单条失败隔离、断点续跑、单条超时与总预算、可读日志。
+- `doctor`（v1.0.0）：自检 Python、yt-dlp、浏览器锁库/加密、B站登录态，并显示上次运行与失败清单；`--skip-browser` 可跳过浏览器检测。
+- `migrate-config`（v1.0.0）：补齐 v1.0.0 配置字段（version/feed_format/daily_loop/bili），不覆盖已有值。
 
 `scripts/fetch_article.py`（标准库）：抓取公众号/网页 HTML，提取标题、正文文本与图片链接，`--images` 可下载前若干张图供宿主识图；网络失败如实返回，不假装读过。
+
+`scripts/bili_cc.py`（v1.0.0，标准库）：B站 CC/AI 字幕取数（CDP 内存取 cookie，见上文专节）；子命令 `fetch`/`login`/`check`/`detect`，默认连主 Edge 调试端口 9222。
+
+`scripts/edge-debug-helper.ps1`（v1.0.0，另有 `.cmd` 双击入口）：主 Edge 调试端口一键助手；探测 9222→确认重启→junction 绕过默认档限制→带参重启→轮询端口如实报告；`-CheckOnly` 只探测、`-CreateShortcut` 建桌面快捷方式、`-WhatIf` 干跑、`-Force` 免交互确认。
 
 个人数据目录必须在 skill 安装目录之外并由使用者选定。运行脚本前读取相应参数，不覆盖已有个人文件。数据格式见 `references/data-and-templates.md`。

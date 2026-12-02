@@ -1,6 +1,19 @@
 # 更新日志
 
-> **废弃声明**：以下 v0.2.2 及更早条目中提到的「阅读卡片」「知识地图」「日摘三要素（最值得知道/与你何干/留给你判断）」「写死本机默认路径」均为**已废弃做法**，仅作历史留痕，**不是现行提示或现行能力**。现行版本见 v0.2.3：面向人的输出只有 ≤400 字日摘与约 1000 字周总结，存放目录由使用者选定，每日投喂是一行话＋zip。
+> **废弃声明**：以下 v0.2.2 及更早条目中提到的「阅读卡片」「知识地图」「日摘三要素（最值得知道/与你何干/留给你判断）」「写死本机默认路径」均为**已废弃做法**，仅作历史留痕，**不是现行提示或现行能力**。现行版本见 v1.0.0：面向人的输出只有 ≤400 字日摘与约 1000 字周总结，存放目录由使用者选定，每日投喂是一行话＋zip。
+
+## v1.0.0（相对 v0.2.3 · 可日常干活）
+
+- **B站 CC 字幕落地**：新增 `scripts/bili_cc.py`（纯标准库）。固定走 CDP 内存取登录态（默认连主 Edge 调试端口 9222；专用 Edge 档 headless 仅作已登录时的兜底，`Network.getCookies`），**不走 yt-dlp cookie 解密**（本机实测 Edge 独占锁、Edge/Chrome v20 应用绑定加密均不可行）。字幕配方 view→cid→player/v2→subtitles；UP主 CC（lan 非 `ai-`）优先，降级链 CC→登录态 AI 字幕→本地 ASR（`--asr-cmd` 若可用）→标「无字幕」，每条记录实际级别，绝不静默失败。cookie 值绝不写入文件/日志/仓库/对话，异常文本脱敏，输出前再做一次零泄漏保险。子命令 `fetch`/`login`/`check`/`detect`；`detect` 识别 Edge/Chrome 锁库与 v20 加密并给明确提示。自实现最小 RFC6455 WebSocket 客户端（ws:// 文本帧），无第三方依赖。
+- **第2轮·方案B为默认（主 Edge CDP）**：`fetch`/`check`/`detect` 与 `run-daily` 默认连 `127.0.0.1:9222`（`--connect-port`/`bili.connect_port` 可配置，0=禁用；`migrate-config` 对未设置值补 9222）。连不上→可见提示运行助手；方案A专用档**仅当目录已存在且已登录**才 headless 兜底，不新建档；全不行→该条标「需B站登录/需开启Edge调试端口」，降级链继续，标记进抽取记录、日志与 `state/failures-<date>.json` 的 `todo` 待办清单（`status`/`doctor` 可见），重跑可补 CC。
+- **第2轮·一键助手**：新增 `scripts/edge-debug-helper.ps1`（+`.cmd` 双击入口）。探测 9222→明确告知需重启 Edge（会关闭所有 Edge 窗口、标签可恢复）→**必须 Y/N 确认或 -Force**→只 CloseMainWindow 正常关窗并等待（绝不强杀；超时提示手动关，含启动增强指引）→以同一真实档案带 `--remote-debugging-port=9222 --restore-last-session` 重启→轮询端口如实报告。实测 Edge 158 有头模式静默忽略默认档调试开关（msedge.dll 内含限制字符串＋同基座 Chromium 158 有头实测），助手自动建 junction（`%LOCALAPPDATA%\PoWanJuan\edge-debug-profile`→真实档案，零复制、无需管理员）绕过。`-CheckOnly` 只探测、`-CreateShortcut` 建桌面「Edge（破万卷调试）」快捷方式、`-WhatIf` 干跑、`-Port` 换端口、`-UserDataDir`/`-NoJunction` 高级复核。
+- **第2轮·22:00 提醒接入端口检测**：`windows-reminder.ps1` 弹窗前探测 9222，不可用则文案明示「今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕），运行 edge-debug-helper.ps1」，其余流程照常；新增 `-PortCheckOnly`（JSON）与 `-PrintMessage`（完整文案）供检测与测试。
+- **每日流水线脚本化**：`powanjuan.py run-daily` 一键完成归档→批内＋跨天去重→逐条轻量抽取（文章/B站字幕/随笔/附件登记）→日摘草稿→字数校验。幂等（同 zip 重跑产物不翻倍）、单条失败隔离（`state/failures-<date>.json` 可见）、中断可续（`state/run-<date>.json` 断点，重跑只补未完成项、失败条重试）、单条超时（默认 90s）与总预算（默认 1800s，用尽标 pending 并报告）、每次运行一份可读日志 `logs/run-<date>-<时分秒>.log`（不含 cookie）。日摘只在缺失时生成草稿，不覆盖 Agent 精修稿。
+- **自检与状态**：新增 `doctor`（Python/yt-dlp 版本、浏览器锁库/加密、B站登录态、上次运行、失败清单；`--skip-browser` 可跳过浏览器检测）；`status` 增加 version、当天抽取数、上次运行与失败清单；新增 `migrate-config` 补齐旧目录配置（不覆盖已有值）。
+- **版本号统一 v1.0.0**：SKILL.md、包内/仓库 README、安装与启动、预览页（index.html / 破万卷.html）标签、脚本 `VERSION` 与 `--version` 全部对齐；预览页流程新增「健壮与自检」一步。
+- **文档**：README 新增「B站字幕：登录说明与排障」（第2轮起以方案B为默认：helper 一次性四步、可选桌面快捷方式、方案A兜底、端口被占/重启失败/v20 加密锁库排障表）；SKILL 新增「B站字幕与登录态」专节；daily-loop 参考新增健壮性契约；data-and-templates 目录树补 `logs/`、断点与失败清单、专用档说明。
+- **测试**：新增 `test_bili_cc.py`（CC 优先/AI 降级/无字幕/ASR 钩子/prefer=ai/脱敏/无登录模式/WS 帧编解码/检测提示；第2轮增主端口优先/兜底门槛/降级可见/check 提示 9 例）与 `test_run_daily.py`（全量产物/幂等重跑/跨天去重不重抓/失败隔离与重试/预算用尽续跑/只补缺失/doctor 与迁移与 status 字段；第2轮增降级待办可见与迁移默认 9222）；新增 `test_edge_helper.py`（无端口分支/假端点可用/干跑/确认门/安全守卫，绝不真重启 Edge）；`test_reminder.py` 增端口探测与降级文案 3 例；公开页守卫新增版本一致性断言与全仓库 cookie 值扫描（模式运行时拼接，守卫自身不留字面量）。
+- **边界不变**：禁改需求草稿、不删历史交付物；只本地提交，不 push、不发布（公开推送需使用者明确同意）。
 
 ## 未发布（v0.2.3 · 面向人的提示语与示例改写）
 

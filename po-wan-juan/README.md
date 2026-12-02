@@ -1,6 +1,6 @@
 # 破万卷 · 可安装 Skill（v1.0.0）
 
-把每天的微信聊天导出 zip 交给 Agent：先去重（批内＋跨天），再按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR），最后合并一步写出不超过 400 字的日摘，一天约 100 条在 30–60 分钟内完成。完整抽取与知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结，并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
+**定位一句话：个人认知教练，不是新闻摘要。** 把每天的微信聊天导出 zip 交给 Agent：先去重（批内＋跨天），再按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR），最后合并一步按「个人认知教练」写法写出不超过 400 字的日摘——正文是**判断与长进**（先判断→与你的关系→最多一个小动作），不是标题清单或内容复述，一天约 100 条在 30–60 分钟内完成。完整抽取与知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结（这一周认知上的变化），并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
 
 ## 安装（三步）
 
@@ -30,7 +30,7 @@
 
 ## 隐私边界
 
-真实聊天、日摘、档案、记忆只放在你确认的本地数据目录（仓库之外）。公开仓库与预览页只用虚构示例。Agent 不假装读过：无法访问、无字幕、无画面都会如实标注。
+真实聊天、日摘、档案、记忆只放在你确认的本地数据目录（仓库之外）。公开仓库与预览页只用虚构示例。**用户画像仅本地**：`profile/coach-profile.json` 只放本地数据目录（`init` 建空白模板、已存在绝不覆盖），绝不进公开仓库；撰写日报/周报前先读它，缺失或空白按通用定位写并提示补全；`coach-profile` 子命令只报告路径与填写状态，不打印内容。Agent 不假装读过：无法访问、无字幕、无画面都会如实标注。
 
 ## v1.0.0 新增
 
@@ -39,10 +39,12 @@
 - `bili_cc.py`：B站 UP主 CC 字幕优先，AI 字幕/本地转写降级，无字幕如实标注；登录态经 CDP 只在内存读取，cookie 绝不落盘。**默认方案B：连主 Edge 调试端口 9222**；端口未开且无已登录专用档时该条标「需B站登录/需开启Edge调试端口」，降级链继续、待办可见。
 - `edge-debug-helper.ps1`（+`.cmd`）：主 Edge 调试端口一键助手。一次性四步：运行助手 → 确认重启 Edge（Y/N，只正常关窗）→ 在 Edge 里确认 B站已登录 → `python scripts/bili_cc.py check` 看到 login=true。可选 `-CreateShortcut` 建桌面「Edge（破万卷调试）」快捷方式；`-CheckOnly` 只探测（含启动增强只读诊断）、`-WhatIf` 干跑、`-NoPause` 跳过退出按键。Edge 136+ 默认档会静默忽略调试开关，助手用 junction（指向同一真实档案，零复制）绕过。**第4轮加固**：junction 先于关闭流程创建；残留进程列出后再问一次 Y/N，Y 才仅结束「无窗口且映像=本机 Edge」的后台进程（有窗口的绝不强杀、非 Edge 进程尤其豆包绝不触碰、不用 taskkill/不结束进程树）；结束后立刻带参重启、端口轮询 20s 并给出失败归因（残留进程/被合并进已有实例/档案被占用/未知）；全程写日志 `%LOCALAPPDATA%\PoWanJuan\edge-debug-helper.log`（不记 cookie/令牌/标题）、交互退出前停住等按键；只读诊断「启动增强/后台运行」并提示去 `edge://settings/system` 关闭，绝不自动改注册表/设置/策略。
 - 方案A兜底（可选）：`python scripts/bili_cc.py login --profile-dir "<数据目录>/runtime/bili-edge-profile"` 一次性登录专用档；仅当该档已存在且已登录时，主端口连不上才自动兜底。
-- 旧数据目录升级：`python scripts/powanjuan.py migrate-config --root "<数据目录>"`（不覆盖已有值；`bili.connect_port` 未设置时补默认 9222；第3轮起补 `archive_dir`）。
+- 旧数据目录升级：`python scripts/powanjuan.py migrate-config --root "<数据目录>"`（不覆盖已有值/文件；`bili.connect_port` 未设置时补默认 9222；第3轮起补 `archive_dir`；第6轮起补本地画像空白模板 `profile/coach-profile.json`）。
 - **聊天落盘存档（第3轮）**：`ingest-zip --zip` 直接粘贴 zip 路径即可（带/不带引号、含中文空格都行）。脚本先把聊天落盘存档到**仓库外**的存档目录（`config.archive_dir` 可改；未设置时读每用户默认文件 `%LOCALAPPDATA%\PoWanJuan\archive-dir.txt`），再只以**新消息**拆条。存档里：原始 zip 留底、聊天记录按实际消息时间范围智能重命名《YYYY-MM-DD HHMM~YYYY-MM-DD HHMM》.txt（同范围不同内容加 -2/-3；解析不出时间保留原名并标注）、附件按内容哈希去重；`_存档索引.md` 看文件表、合并覆盖区间、间隙与重叠、最近入档记录。重叠导出消息级去重：同内容不同时间不算重复，全重复标 `all duplicate`。批量补录旧导出：`archive-backfill --source "<来源目录>" --report "<报告.md>"`（源只读只复制，重跑零新增）；`archive-index` 重建索引。聊天原文绝不进仓库/证据/报告。
 - **VCaption/SRT 导出字幕（第3轮，零登录）**：B站视频没有登录态时，可把浏览器扩展导出的字幕文件直接贴给 `python scripts/bili_cc.py fetch --url <BV号或链接> --out "<输出目录>" --user-export "<导出.md或.srt>"`——显式贴时最优先、不取 cookie、离线可用；加 `--user-export-fallback` 则排在 CC/AI 之后作兜底，也可在 `config.json` 的 `bili.user_exports` 按 BV 号映射。格式不识别会明确报错。
-- **日报新格式（第5轮）**：`daily/YYYY-MM-DD.md`＝`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字放最前，先给「建议读/看什么、为什么」）→ `---` → `## 以下为非正文信息（统计 / 降级 / 来源 / 路径）`。`validate-daily` 只数「今日摘要与第一条 --- 之间」的正文（>400 报错、空白报错），旧格式兼容；run-daily 自动草稿同此结构。
+- **日报新格式（第5轮）＋个人认知教练写法（第6轮）**：`daily/YYYY-MM-DD.md`＝`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字放最前）→ `---` → `## 以下为非正文信息（今日材料 / 统计 / 降级 / 来源 / 路径）`。第6轮起正文＝判断与长进：①先给一两句今天最值得带走的判断；②再讲它与你自己（工作、做 Agent 产品与工具、投资、生活状态）的关系、修正或加深了哪个常见认知；③最多一个小动作或值得想的问题；④不列标题、不堆数字，没价值的内容直接不提；⑤你转给自己的随笔、情绪图也是信号，可点到、不说教；⑥写人话。`validate-daily` 只数「今日摘要与第一条 --- 之间」的正文（>400 报错、空白报错），并强制正文禁令：书名号标题、“共 N 条/篇/个”计数、“建议精读/二选一”、“可略过/无需处理”、【待撰写】占位，命中即不合格（`violations` 只给规则名/提示/字符序号，不回显原文）；旧格式兼容、不查禁用语句；标题清单与一句话要点放非正文新增的**今日材料**小节。
+- **无人值守草稿＝占位（第6轮）**：`run-daily` 自动草稿正文是一行【待撰写】占位（validator 判不合格，输出 `draft_is_placeholder: true` 与 `writing_brief` 规则要点＋画像路径），材料在「今日材料」；Agent 先读 `profile/coach-profile.json` 撰写定稿并通过校验后才交付。`daily-summary` 增 `body_status`（placeholder/final），占位时结果弹窗加一行「正文待 Agent 撰写」。周报同定位：约 1000 字写这一周认知上的变化＋一篇亲读推荐（为什么对你此刻重要），`week` 输出附 `writing_brief`。
+- **用户画像只放本地（第6轮）**：`init` 在数据目录建空白模板 `profile/coach-profile.json`（字段：schema_version/role_context/focus_areas/priorities/tone/avoid/notes），`migrate-config` 对旧目录补建，已存在绝不覆盖；撰写日报/周报前先读它，缺失或空白按通用定位写并提示补全。`python scripts/powanjuan.py coach-profile --root "<数据目录>"` 只报告路径与填写状态，不打印内容；该文件绝不进公开仓库（`.gitignore` 已加规则），仓库只放虚构示例 `examples/coach-profile-虚构示例.json`。
 - **结果摘要与弹窗（第5轮）**：`python scripts/powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]` 写 `state/summary-<date>.json`（脚本/端到端耗时、本次新消息时间范围[全重复为 null]、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径；遗留条目计入 excluded_stale 不进计数）。`scripts/show-result.ps1 -SummaryPath "<summary.json>"` 弹「破万卷·今日结果」窗，点确定用默认程序打开完整日报、取消不打开；`-PrintMessage` 只打印不弹窗、`-NoOpen` 确定后不打开。`run-daily --notify` 结束后自动完成这两步（默认关闭）。
 - **22:00 提醒措辞（第5轮）**：主文案新增「也可以直接把 zip 的路径贴给 Agent」；B站降级提示改为四步写法——先在 `edge://settings/system` 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 `scripts\edge-debug-helper.cmd` 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。
 

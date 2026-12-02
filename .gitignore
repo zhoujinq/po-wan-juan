@@ -21,5 +21,8 @@ Thumbs.db
 /state/
 /runtime/
 
+# 第6轮：本地用户画像配置绝不进公开仓库（任意层级；仓库只允许 examples/coach-profile-虚构示例.json）
+coach-profile.json
+
 # 构建产物：Skill 安装 zip 由 tools/build_skill_zip.py 生成，不入库
 /dist/

@@ -54,6 +54,7 @@ function Get-ResultMessage($summary) {
     }
     $lines += "共 $($summary.messages_new) 条消息（新增）：文章 $($summary.articles) 篇、图文 $($summary.image_text) 条、视频 $($summary.videos) 个、随笔 $($summary.notes) 条、贴图 $($summary.images) 张"
     $lines += "去重跳过 $($summary.messages_dup) 条"
+    if ($summary.body_status -eq 'placeholder') { $lines += '正文待 Agent 撰写' }
     if ($summary.daily_path) { $lines += "日报：$($summary.daily_path)" }
     $lines += ''
     $lines += '点确定打开完整日报（取消则不打开）。'

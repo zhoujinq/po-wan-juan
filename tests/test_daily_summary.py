@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -36,7 +37,7 @@ ARTICLE_HTML = (
 
 NEW_FORMAT_TEMPLATE = (
     "# 破万卷日报 2026-12-02\n\n## 今日摘要\n\n{body}\n\n---\n\n"
-    "## 以下为非正文信息（统计 / 降级 / 来源 / 路径）\n\n{nonbody}"
+    "## 以下为非正文信息（今日材料 / 统计 / 降级 / 来源 / 路径）\n\n{nonbody}"
 )
 
 
@@ -207,9 +208,9 @@ class DailyPipelineT53uTests(unittest.TestCase):
             for item in items:
                 handle.write(json.dumps(item, ensure_ascii=False) + "\n")
 
-    # ---- 草稿新结构 ----
+    # ---- 草稿新结构（第6轮：正文＝占位，材料入非正文） ----
 
-    def test_draft_has_new_format_structure_and_validates(self):
+    def test_draft_body_is_placeholder_and_materials_in_nonbody(self):
         code, result = self.run_daily(self.standard_zip())
         self.assertEqual(code, 0)
         text = Path(result["daily"]).read_text(encoding="utf-8")
@@ -219,26 +220,56 @@ class DailyPipelineT53uTests(unittest.TestCase):
         self.assertIn(powanjuan.NON_BODY_HEADING, text)
         body, fmt = powanjuan.split_daily_body(text)
         self.assertEqual(fmt, "new")
-        self.assertTrue(body.strip())
-        self.assertLessEqual(len(body.replace(" ", "").replace("\n", "")), 400)
-        self.assertTrue(result["daily_valid"])
-        # 正文给可操作建议；来源链接/统计/路径都在非正文
-        self.assertIn("建议", body)
-        self.assertNotIn("https://example.com/a", body)
+        # 正文＝一行占位：无书名号、无计数、无“建议精读”，且被 validator 判不合格
+        self.assertIn(powanjuan.DAILY_PLACEHOLDER_MARK, body)
+        self.assertNotIn("《", body)
+        self.assertNotIn("》", body)
+        self.assertLessEqual(len(re.sub(r"\s+", "", body)), 400)
+        self.assertFalse(result["daily_valid"])
+        self.assertTrue(result["draft_is_placeholder"])
+        self.assertIn("writing_brief", result)
+        self.assertIn("coach-profile.json", result["writing_brief"]["profile_file"])
+        # 标题清单/一句话要点/来源/统计/路径都在非正文的「今日材料」等小节
         nonbody = text.split("\n---\n", 1)[1]
+        self.assertIn("今日材料", nonbody)
+        self.assertIn("《虚构文章一》", nonbody)
         self.assertIn("https://example.com/a", nonbody)
         self.assertIn("统计", nonbody)
         self.assertIn("存档与路径", nonbody)
+        self.assertNotIn("https://example.com/a", body)
 
-    def test_draft_without_readable_items_is_honest_and_valid(self):
+    def test_draft_without_readable_items_still_placeholder(self):
         md = "**虚构用户** · 2026-11-28 09:15\n\n这是一段虚构随笔。\n"
         code, result = self.run_daily(self.make_zip("note.zip", md, with_image=False))
         self.assertEqual(code, 0)
         text = Path(result["daily"]).read_text(encoding="utf-8")
         body, fmt = powanjuan.split_daily_body(text)
         self.assertEqual(fmt, "new")
-        self.assertIn("今天没有值得打断你的内容", body)
-        self.assertTrue(result["daily_valid"])
+        self.assertIn(powanjuan.DAILY_PLACEHOLDER_MARK, body)
+        self.assertFalse(result["daily_valid"])
+        self.assertTrue(result["draft_is_placeholder"])
+        # 随笔也进「今日材料」，不丢材料
+        nonbody = text.split("\n---\n", 1)[1]
+        self.assertIn("今日材料", nonbody)
+        self.assertIn("这是一段虚构随笔", nonbody)
+
+    def test_summary_body_status_placeholder_then_final(self):
+        code, result = self.run_daily(self.standard_zip())
+        self.assertEqual(code, 0)
+        code, s = self.summary()
+        self.assertEqual(code, 0)
+        self.assertEqual(s["body_status"], "placeholder")
+        # Agent 撰写定稿后：body_status=final
+        daily = Path(result["daily"])
+        text = daily.read_text(encoding="utf-8")
+        body, _ = powanjuan.split_daily_body(text)
+        final_body = ("今天最值得带走的判断：虚构材料里反复出现「先定筛选标准再积累」，"
+                      "这对你做 Agent 产品是个提醒——交付判断密度，不是信息密度。"
+                      "小动作：给工具写一条长期记忆准入规则。")
+        daily.write_text(text.replace(body, final_body), encoding="utf-8")
+        code, s = self.summary()
+        self.assertEqual(code, 0)
+        self.assertEqual(s["body_status"], "final")
 
     # ---- daily-summary 计数 ----
 
@@ -415,6 +446,20 @@ class ShowResultTests(unittest.TestCase):
         out = self.print_message()
         self.assertIn("本次耗时：脚本 9.6 秒", out)
         self.assertNotIn("端到端", out)
+
+    def test_print_message_placeholder_body_adds_line(self):
+        # 第6轮：日报仍是占位时，弹窗加一行「正文待 Agent 撰写」
+        self.summary["body_status"] = "placeholder"
+        out = self.print_message()
+        self.assertIn("正文待 Agent 撰写", out)
+
+    def test_print_message_final_or_legacy_summary_no_placeholder_line(self):
+        self.summary["body_status"] = "final"
+        out = self.print_message()
+        self.assertNotIn("正文待 Agent 撰写", out)
+        del self.summary["body_status"]  # 旧摘要无该字段：兼容，不加行
+        out = self.print_message()
+        self.assertNotIn("正文待 Agent 撰写", out)
 
     def test_root_date_resolution_and_missing_file_error(self):
         # -Root/-Date 推导路径；文件不存在时明确报错（退出码非 0，不弹窗）

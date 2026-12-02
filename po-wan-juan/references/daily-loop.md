@@ -2,6 +2,8 @@
 
 本文件是「启动每天破万卷」之后，每天消化一个投喂 zip 的执行契约。硬指标：一天约 100 条输入，**30–60 分钟内**完成，赶在使用者睡觉前看到日摘。人类只看到不超过 400 字的日摘；逐条抽取进 Agent 记忆；原始投喂与证据进本地档案。
 
+**定位（第6轮）：个人认知教练，不是新闻摘要。** 日摘正文＝判断与长进（先判断→与使用者本人的关系→最多一个小动作），不是标题清单、计数或原文复述；撰写前先读本地画像 `profile/coach-profile.json`（缺失或空白按通用定位写并提示补全）。
+
 ## 旧流程为什么慢（新设计必须避开）
 
 1. **同一会话里一条一条串行出交付物**：每条都等上一条写完才开始，100 条把时延线性堆到数小时。
@@ -18,8 +20,8 @@
   → ② 拆条建清单（以存档后的新消息文件为输入）
   → ③ 先去重（批内＋跨天，硬性）
   → ④ 按载体分给 5–10 个并行子 Agent，每条只做轻量抽取
-  → ⑤ 合并一步：写新格式日报（正文≤400在前＋非正文在后）＋ 记忆 digest
-  → ⑥ validate-daily 校验 → 对话只给日摘正文＋文件位置 → 立即结束
+  → ⑤ 合并一步：先读本地画像 → 按「个人认知教练」写法写日报（判断与长进≤400在前＋今日材料/统计等非正文在后）＋ 记忆 digest
+  → ⑥ validate-daily 校验（字数＋禁用语句） → 对话只给日摘正文＋文件位置 → 立即结束
   → ⑦（可选）daily-summary 结果摘要 → show-result 弹窗（run-daily --notify 自动串起）
 ```
 
@@ -96,14 +98,15 @@
 
 1. **记忆层**：主 Agent 把全部唯一条目的抽取汇总为 `memory/digest-YYYY-MM-DD.md`（完整消化知识，供后续回答使用）；新兴趣、目标变化写 `memory/candidates-YYYY-MM-DD.md`，不直接覆盖核心档案。
 2. **档案层**：`inbox/YYYY-MM-DD/`（原始 zip 与解压件）、`archive/YYYY-MM-DD/`（原始报告与证据）、`notes/YYYY-MM-DD.md`（完整清单、去重结果、耗时）。全部落盘供人类查阅，不主动推送。
-3. **人类可见层（第5轮新格式）**：`daily/YYYY-MM-DD.md` 结构固定：`# 破万卷日报 <日期>` → `## 今日摘要`＋**正文（≤400字，含标点，放最前面）** → 分隔线 `---` → `## 以下为非正文信息（统计 / 降级 / 来源 / 路径）`。正文先给「今天建议读/看什么、为什么」的可操作建议与优先级；统计、降级说明、来源链接、存档与日志路径全放分隔线之后，不计字数。`validate-daily` 以「`## 今日摘要` 与第一条 `---` 之间的正文」为准：>400 字报错、空白报错；旧格式（无该标题/无分隔线）按旧规则兼容。校验通过后才交付；对话里只给日摘正文和文件位置。
+3. **人类可见层（第6轮「个人认知教练」写法）**：`daily/YYYY-MM-DD.md` 结构固定：`# 破万卷日报 <日期>` → `## 今日摘要`＋**正文（≤400字，含标点，放最前面）** → 分隔线 `---` → `## 以下为非正文信息（今日材料 / 统计 / 降级 / 来源 / 路径）`。撰写前先读 `profile/coach-profile.json`。正文写法：①先给一两句“今天最值得带走的判断”；②再讲这个判断与使用者自己的关系——对他的工作、做 Agent 产品与工具、投资、生活状态意味着什么，修正或加深了哪个常见认知；③最多一个“马上能做的小动作”或“值得想的问题”；④不列文章标题，不堆数字（只可保留一个支撑结论的关键数字），没价值的内容直接不提；⑤他转给自己的随笔、情绪图也是信号，可以点到，不说教；⑥写人话，有真知灼见。**禁令**：正文不得出现《》书名号标题、“共 N 条/篇/个”式计数、“建议精读/建议只精读”、“可略过/可以略过”、“今日共…新记录”、大段复制粘贴原文。非正文新增**今日材料**小节（标题清单、一句话要点、是否值得亲读）；统计、降级说明、来源链接、存档与日志路径全放分隔线之后，不计字数。`validate-daily` 以「`## 今日摘要` 与第一条 `---` 之间的正文」为准：>400 字报错、空白报错、命中禁用语句（title_marks/count_phrase/suggest_read/skippable/placeholder）即不合格（violations 只给规则名/提示/字符序号，不回显原文）；旧格式（无该标题/无分隔线）按旧规则兼容、不查禁用语句；非正文不检查。校验通过后才交付；对话里只给日摘正文和文件位置。
+4. **无人值守草稿只是占位（第6轮）**：`run-daily` 生成的草稿正文是一行【待撰写】占位（validator 的 placeholder 规则判不合格，输出 `draft_is_placeholder: true` 与 `writing_brief`），标题清单与一句话要点在「今日材料」。Agent 必须按上条撰写正文并通过校验后才能交付；占位稿不得当成最终日报。
 
 ## ⑦ 结果摘要与弹窗（第5轮，可选）
 
-- `powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]`：写 `state/summary-<date>.json` 并打印。字段：`elapsed_pipeline_seconds`（取 `state/run-<date>.json`）、`agent_seconds`（可选端到端耗时）、`range_start/range_end`（本次**新消息**时间范围，取存档 `_入档记录.jsonl` 里本次 zip 的 files[].min/max；全重复/已存在跳过为 null）、`messages_new/messages_dup`、`articles/image_text/videos/notes`（只统计 message_time 落在新范围内的条目）、`images`（存档 attachments.new）、`daily_path/archive_files`；当日 items 里的此前遗留计入 `excluded_stale`，不进计数。
-- `scripts/show-result.ps1 -SummaryPath "<summary.json>"`：弹「破万卷·今日结果」窗，正文＝①本次耗时（脚本X秒；端到端Y分Z秒，有则显示）②分析时间范围「A 至 B」③共 N 条消息（新增）与文章/图文/视频/随笔/贴图计数④去重跳过 K 条⑤「点确定打开完整日报」＋日报路径。点确定用默认程序打开日报（`Start-Process`），取消不打开；弹窗只放统计＋路径，不放日报摘要正文。`-PrintMessage` 只打印不弹窗（供测试），`-NoOpen` 弹窗但确定后不打开。
+- `powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]`：写 `state/summary-<date>.json` 并打印。字段：`elapsed_pipeline_seconds`（取 `state/run-<date>.json`）、`agent_seconds`（可选端到端耗时）、`range_start/range_end`（本次**新消息**时间范围，取存档 `_入档记录.jsonl` 里本次 zip 的 files[].min/max；全重复/已存在跳过为 null）、`messages_new/messages_dup`、`articles/image_text/videos/notes`（只统计 message_time 落在新范围内的条目）、`images`（存档 attachments.new）、`daily_path/archive_files`、`body_status`（第6轮：正文含【待撰写】占位/缺失/空白为 `placeholder`，已撰写为 `final`）；当日 items 里的此前遗留计入 `excluded_stale`，不进计数。
+- `scripts/show-result.ps1 -SummaryPath "<summary.json>"`：弹「破万卷·今日结果」窗，正文＝①本次耗时（脚本X秒；端到端Y分Z秒，有则显示）②分析时间范围「A 至 B」③共 N 条消息（新增）与文章/图文/视频/随笔/贴图计数④去重跳过 K 条⑤`body_status` 为占位时加一行「正文待 Agent 撰写」⑥「点确定打开完整日报」＋日报路径。点确定用默认程序打开日报（`Start-Process`），取消不打开；弹窗只放统计＋路径，不放日报摘要正文。`-PrintMessage` 只打印不弹窗（供测试），`-NoOpen` 弹窗但确定后不打开。
 - `run-daily --notify`：结束后自动写结果摘要并调弹窗（默认关闭，不影响测试；仅 Windows）。
 
 ## 周日附加
 
-当天是 ISO 周的周日（或周总结任务触发）时，按 `SKILL.md`「每周亲读」完成 `weekly/YYYY-Www.md`：约 1000 字周总结＋唯一亲读推荐；周日记录未投喂就先做周一至周六并标注缺口。
+当天是 ISO 周的周日（或周总结任务触发）时，按 `SKILL.md`「每周亲读」完成 `weekly/YYYY-Www.md`：先读本地画像，约 1000 字周总结写“这一周认知上的变化”与使用者本人的关系（同「个人认知教练」定位，不堆标题、不堆数字）＋唯一亲读推荐（说明为什么对他此刻重要）；`week` 命令输出附 `writing_brief`。周日记录未投喂就先做周一至周六并标注缺口。

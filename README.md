@@ -1,6 +1,6 @@
 # 破万卷 · po-wan-juan
 
-一个可安装的个人阅读分身 Skill：每天把你投喂的微信聊天导出 zip 消化掉——**先去重（批内＋跨天）→ 按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR）→ 合并一步写出不超过 400 字的日摘**，一天约 100 条在 30–60 分钟内完成。完整抽取与消化知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结，并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
+**定位一句话：个人认知教练，不是新闻摘要。** 一个可安装的个人阅读分身 Skill：每天把你投喂的微信聊天导出 zip 消化掉——**先去重（批内＋跨天）→ 按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR）→ 合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是标题清单）**，一天约 100 条在 30–60 分钟内完成。完整抽取与消化知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结（这一周认知上的变化），并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
 
 **公开演示 v1.0.0**：https://zhoujinq.github.io/po-wan-juan/  
 **Skill 目录**：[`po-wan-juan/`](po-wan-juan/) · **安装与启动**：[`docs/安装与启动.md`](docs/安装与启动.md)
@@ -21,7 +21,9 @@
 - **v1.0.0 自检**：`doctor` 检查 Python、yt-dlp、浏览器锁库/加密与 B站登录态，并显示上次运行与失败清单。
 - **v1.0.0 聊天落盘存档（第3轮）**：zip 路径直接粘贴给 `ingest-zip`（带/不带引号、含中文空格都行）；先落盘存档到仓库外（原始 zip 留底、聊天记录按实际消息时间范围智能重命名、附件按内容哈希去重、`_存档索引.md` 看合并覆盖/gap/overlap），再只以新消息拆条。重叠导出消息级去重：同内容不同时间不算重复；`archive-backfill` 批量补录旧导出幂等零新增；源目录只读只复制。聊天原文绝不进仓库/证据/报告。
 - **v1.0.0 VCaption/SRT 导出字幕（第3轮，零登录）**：没有 B站登录态时，把浏览器扩展导出的 `.md`/`.srt` 字幕贴给 `bili_cc.py fetch --user-export` 即可离线取字幕（显式贴最优先、不取 cookie）；`--user-export-fallback` 或 `config.bili.user_exports` 按 BV 映射作 CC/AI 之后、ASR 之前的兜底。
-- **v1.0.0 日报新格式＋结果摘要＋结果弹窗（第5轮）**：日报＝`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字放最前，先给建议读/看什么、为什么）→ `---` → 非正文信息（统计/降级/来源/路径）；`validate-daily` 只数正文，旧格式兼容。`daily-summary` 写 `state/summary-<date>.json`（脚本/端到端耗时、本次新消息时间范围、四类计数、去重跳过、路径；遗留条目不计入）；`show-result.ps1` 弹「破万卷·今日结果」窗，点确定打开完整日报；`run-daily --notify` 自动串起（默认关闭）。22:00 提醒主文案新增「也可以直接把 zip 的路径贴给 Agent」，降级提示改为「关启动增强/后台两项 → 双击 edge-debug-helper.cmd 输 Y」四步写法。
+- **v1.0.0 日报新格式＋结果摘要＋结果弹窗（第5轮）**：日报＝`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字放最前）→ `---` → 非正文信息；`validate-daily` 只数正文，旧格式兼容。`daily-summary` 写 `state/summary-<date>.json`（脚本/端到端耗时、本次新消息时间范围、四类计数、去重跳过、路径；遗留条目不计入）；`show-result.ps1` 弹「破万卷·今日结果」窗，点确定打开完整日报；`run-daily --notify` 自动串起（默认关闭）。22:00 提醒主文案新增「也可以直接把 zip 的路径贴给 Agent」，降级提示改为「关启动增强/后台两项 → 双击 edge-debug-helper.cmd 输 Y」四步写法。
+- **v1.0.0 个人认知教练定位（第6轮）**：日报正文＝判断与长进——①先给一两句今天最值得带走的判断；②再讲它与你自己（工作、做 Agent 产品与工具、投资、生活状态）的关系、修正或加深了哪个常见认知；③最多一个小动作或值得想的问题；④不列标题、不堆数字（只留一个支撑结论的关键数字），没价值的内容直接不提；⑤你转给自己的随笔、情绪图也是信号，可点到、不说教；⑥写人话。正文禁令由 `validate-daily` 强制：书名号标题、“共 N 条/篇/个”计数、“建议精读/二选一”、“可略过/无需处理”、【待撰写】占位，命中即不合格（`violations` 只给规则名/提示/字符序号，不回显原文）。标题清单、一句话要点、统计、降级、来源、路径全部放分隔线后的非正文（新增**今日材料**小节）。`run-daily` 无人值守草稿正文改为【待撰写】占位（`draft_is_placeholder: true`＋`writing_brief`），保证未定稿不被当成最终日报；`daily-summary` 增 `body_status`，占位时弹窗加一行「正文待 Agent 撰写」。周报同定位：约 1000 字写这一周认知上的变化，`week` 输出附 `writing_brief`。
+- **v1.0.0 用户画像只放本地（第6轮）**：数据目录新增唯一本地画像配置 `profile/coach-profile.json`（`init` 建空白模板、`migrate-config` 补建、已存在绝不覆盖）；撰写日报/周报前先读它，缺失或空白按通用定位写并提示补全。`coach-profile --root R` 只报告路径与填写状态，不打印内容；该文件绝不进公开仓库（`.gitignore` 已加规则），仓库只放虚构示例 `examples/coach-profile-虚构示例.json`。
 
 ## 获取与开始
 
@@ -44,6 +46,8 @@ python po-wan-juan/scripts/powanjuan.py ingest --root "<数据目录>" --date 20
 python po-wan-juan/scripts/powanjuan.py dedupe-items --file "<条目清单.jsonl>" --root "<数据目录>" --commit
 python po-wan-juan/scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<投喂.zip>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py validate-daily --file "<数据目录>/daily/2026-11-28.md"
+python po-wan-juan/scripts/powanjuan.py coach-profile --root "<数据目录>"
+python po-wan-juan/scripts/powanjuan.py week --date 2026-11-28 --root "<数据目录>"
 python po-wan-juan/scripts/powanjuan.py daily-summary --root "<数据目录>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py status --root "<数据目录>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py doctor --root "<数据目录>"
@@ -54,10 +58,12 @@ python po-wan-juan/scripts/powanjuan.py stop-daily --root "<数据目录>"
 - `dedupe-items`：条目清单是 JSONL（每行含 `id` 以及 `url`、`text`、`path` 之一）；默认只检查不写入，加 `--root` 与历史批次（跨天）比对，`--commit` 才记录。
 - `run-daily`：每日流水线；`--budget` 总预算秒数（默认 1800）、`--item-timeout` 单条超时（默认 90）。重跑同一命令即续跑：已完成跳过、失败重试、pending 补做。
 - `doctor`：依赖与登录态自检；`--skip-browser` 跳过浏览器检测。
-- `migrate-config`：旧数据目录升级到 v1.0.0 时补齐配置字段（含第3轮 `archive_dir`），不覆盖已有值。
+- `migrate-config`：旧数据目录升级到 v1.0.0 时补齐配置字段（含第3轮 `archive_dir`）与本地画像空白模板 `profile/coach-profile.json`（第6轮），不覆盖已有值/文件。
 - `archive-zip` / `archive-backfill` / `archive-index`（第3轮）：单个 zip 只存档不拆条／按文件名时间升序批量补录（`--source` 只读，`--report` 报告只含计数/文件名/时间范围/哈希前缀）／重建存档索引。存档目录解析：`--archive-dir` ＞ `config.archive_dir`（`""`=禁用）＞ 每用户默认文件 `%LOCALAPPDATA%\PoWanJuan\archive-dir.txt`。
-- `validate-daily`：校验日报正文≤400字。新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准（>400 报错、空白报错，非正文不计字数）；旧格式（无该标题）兼容旧规则（第一个独立 `---` 前全部非空白字符，含标题）。
-- `daily-summary`（第5轮）：写 `state/summary-<date>.json` 结果摘要——脚本耗时、可选 `--agent-seconds` 端到端耗时、本次新消息时间范围（全重复为 null）、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径；只统计 message_time 落在新范围内的条目，遗留计入 `excluded_stale`。配合 `scripts/show-result.ps1` 弹「破万卷·今日结果」窗（点确定打开完整日报；`-PrintMessage` 只打印不弹窗）；`run-daily --notify` 自动完成这两步（默认关闭）。
+- `validate-daily`：校验日报正文≤400字＋新格式禁用语句（第6轮）。新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准（>400 报错、空白报错，非正文不计字数）；正文命中书名号标题/计数/建议精读类/可略过类/【待撰写】占位即不合格（退出码 2，`violations` 只给规则名/提示/字符序号，不回显原文）；旧格式（无该标题）兼容旧规则（第一个独立 `---` 前全部非空白字符，含标题），不查禁用语句。
+- `coach-profile`（第6轮）：只报告本地画像 `profile/coach-profile.json` 的路径、是否已填写、缺哪些字段；不打印内容。画像只放本地数据目录，绝不进公开仓库。
+- `week`：ISO 周标签与边界；输出附 `writing_brief`（第6轮周报写法规则要点＋画像文件路径，不含画像内容）。
+- `daily-summary`（第5轮起）：写 `state/summary-<date>.json` 结果摘要——脚本耗时、可选 `--agent-seconds` 端到端耗时、本次新消息时间范围（全重复为 null）、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径、`body_status`（第6轮：正文占位/缺失/空白为 placeholder，已撰写为 final）；只统计 message_time 落在新范围内的条目，遗留计入 `excluded_stale`。配合 `scripts/show-result.ps1` 弹「破万卷·今日结果」窗（点确定打开完整日报；占位时加一行「正文待 Agent 撰写」；`-PrintMessage` 只打印不弹窗）；`run-daily --notify` 自动完成这两步（默认关闭）。
 
 Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有使用者明确确认后才安装；`-ShowReminder` 预览弹窗，`-PrintPrompt` 只打印投喂提示词，`-PortCheckOnly` 只输出调试端口探测 JSON，`-PrintMessage` 打印完整提醒文案，`-Uninstall` 移除提醒且不删除个人数据。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时提醒文案明示「今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）」，并给开启方法——先在 `edge://settings/system` 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 `po-wan-juan\scripts\edge-debug-helper.cmd` 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。主文案同时提醒「也可以直接把 zip 的路径贴给 Agent」。
 
@@ -146,7 +152,7 @@ python po-wan-juan/scripts/bili_cc.py fetch --url "<BV号或链接>" --out "<证
 
 ## 虚构示例
 
-[`examples/`](examples/) 提供虚构的每日投喂 zip（12 条消息含 2 条重复）与虚构日摘，用于演示输入输出格式和去重、字数校验；全部内容为虚构，不对应任何真实聊天。
+[`examples/`](examples/) 提供虚构的每日投喂 zip（12 条消息含 2 条重复）、虚构日摘（第6轮「个人认知教练」写法，正文＝判断与长进，标题清单在非正文「今日材料」）与虚构画像示例 `coach-profile-虚构示例.json`，用于演示输入输出格式和去重、字数与禁用语句校验；全部内容为虚构，不对应任何真实聊天或真实用户。
 
 ## 运行测试
 
@@ -154,7 +160,7 @@ python po-wan-juan/scripts/bili_cc.py fetch --url "<BV号或链接>" --out "<证
 python -m unittest discover -s tests -v
 ```
 
-测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例；第3轮新增聊天落盘存档 38 例（粘贴路径清洗/智能重命名/消息级去重/附件哈希去重/索引合并覆盖/补录幂等/源只读/防 zip-slip/run-daily 衔接）与 VCaption/SRT 导出 9 例（解析/显式优先零登录/兜底位/格式报错/need_login_subtitle 透出）；第4轮 edge-debug-helper 测试增至 18 例（日志带时间戳且无敏感词/个人路径、junction 先于关闭、残留二次确认、只结束无窗口 Edge 后台的过滤纯函数[合成对象 mock，绝不真结束进程或重启 Edge]、命令行摘要剥离 URL/令牌/标题、pause 开关与 .cmd pause、启动增强只读诊断文案、Stop-Process 仅 -Id 无 taskkill/进程树守卫）；第5轮新增 22 例（日报新旧格式校验[≤400 过/401 败/空白报错/非正文不计/旧格式兼容]、run-daily 草稿新结构、daily-summary 计数[遗留排除/全重复与同 zip 重跑 range null/图文载体]、show-result -PrintMessage 文案[耗时/范围/四类计数/路径，绝不弹窗]、--notify 接线 mock 与默认关闭、提醒新措辞），全量 169 项。
+测试只使用临时目录和虚构记录，不读取真实个人数据。覆盖初始化不覆盖、归档去重、条目级与跨天去重、日摘字数校验、选择加入与退出、ISO 周计算、公开页锚点、隐私标识与内部术语扫描、cookie 值扫描、技能文件完整性、虚构示例存在性、提醒脚本的一行 zip 投喂提示词与端口降级文案（仅 Windows），以及 v1.0.0 的 B站 CC 选择/降级链/cookie 零泄漏/脱敏/WS 帧编解码、run-daily 幂等/跨天去重/失败隔离/续跑/预算/自检，和第2轮新增的方案B主端口优先/专用档兜底门槛/降级可见性/配置迁移默认 9222、edge-debug-helper 无端口分支/确认门/干跑/安全守卫（绝不真重启 Edge）用例；第3轮新增聊天落盘存档 38 例（粘贴路径清洗/智能重命名/消息级去重/附件哈希去重/索引合并覆盖/补录幂等/源只读/防 zip-slip/run-daily 衔接）与 VCaption/SRT 导出 9 例（解析/显式优先零登录/兜底位/格式报错/need_login_subtitle 透出）；第4轮 edge-debug-helper 测试增至 18 例（日志带时间戳且无敏感词/个人路径、junction 先于关闭、残留二次确认、只结束无窗口 Edge 后台的过滤纯函数[合成对象 mock，绝不真结束进程或重启 Edge]、命令行摘要剥离 URL/令牌/标题、pause 开关与 .cmd pause、启动增强只读诊断文案、Stop-Process 仅 -Id 无 taskkill/进程树守卫）；第5轮新增 22 例（日报新旧格式校验[≤400 过/401 败/空白报错/非正文不计/旧格式兼容]、run-daily 草稿新结构、daily-summary 计数[遗留排除/全重复与同 zip 重跑 range null/图文载体]、show-result -PrintMessage 文案[耗时/范围/四类计数/路径，绝不弹窗]、--notify 接线 mock 与默认关闭、提醒新措辞）；第6轮新增 `test_coach_daily.py` 28 例（五条禁用规则各一例/合格样例/violations 不回显原文/旧格式兼容/非正文今日材料不查/占位草稿判不合格/auto_daily_draft 无书名号含占位/init 与 migrate 画像空白模板不覆盖且无个人信息/coach-profile 不打印内容/run-daily 与 week 的 writing_brief 不含画像内容/示例过新 validator/仓库无真实画像/文档定位守卫），并更新 test_daily_summary/test_run_daily 的草稿与 daily_valid 断言、补 body_status 与弹窗占位行 3 例，全量 200 项。
 
 ## 项目结构
 
@@ -175,6 +181,6 @@ python -m unittest discover -s tests -v
 
 ## 隐私与边界
 
-详见 [`docs/公开边界.md`](docs/公开边界.md)。核心原则：公开方法和虚构演示，不公开真实个人数据。原始记录默认保存在使用者选择的本地目录；除读取公开来源所必需外，不上传私人内容。
+详见 [`docs/公开边界.md`](docs/公开边界.md)。核心原则：公开方法和虚构演示，不公开真实个人数据。原始记录默认保存在使用者选择的本地目录；除读取公开来源所必需外，不上传私人内容。**用户画像仅本地**：真实 `profile/coach-profile.json` 只放本地数据目录，绝不进公开仓库（`.gitignore` 已加规则）；仓库只有空白模板与虚构示例。
 
 灵感来源为页面列出的公开课程实验；本项目不是官方课程作品。

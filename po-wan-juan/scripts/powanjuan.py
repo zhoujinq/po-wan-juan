@@ -109,6 +109,7 @@ def command_init(args: argparse.Namespace) -> int:
         "profile/self.md": "# 我是谁\n\n> 仅记录用户确认的事实、角色与现实约束，并注明来源和日期。\n",
         "profile/goals.md": "# 目标与长期主题\n\n## 未来90天\n\n## 长期主题\n",
         "profile/preferences.md": "# 已确认偏好\n\n> 保存可观察、可评测的规则，不保存空泛人格标签。\n",
+        "profile/coach-profile.json": coach_profile_template_json(),
         "profile/evaluation.jsonl": "",
         "profile/revisions.jsonl": "",
         "state/ingest-log.jsonl": "",
@@ -123,7 +124,8 @@ def command_init(args: argparse.Namespace) -> int:
         "root": str(root),
         "created": created,
         "already_present": not created,
-        "next": "数据目录已就绪（存放目录由使用者选定）。经用户确认后执行 confirm-profile；启动每日循环用 start-daily。",
+        "next": ("数据目录已就绪（存放目录由使用者选定）。本地画像模板在 profile/coach-profile.json"
+                 "（空白，填写后只留本机、绝不进公开仓库）；经用户确认后执行 confirm-profile；启动每日循环用 start-daily。"),
     })
     return 0
 
@@ -765,15 +767,114 @@ def week_info(day: date, root: Path | None = None) -> dict:
 
 def command_week(args: argparse.Namespace) -> int:
     root = root_path(args.root) if args.root else None
-    emit(week_info(parse_day(args.date, root), root))
+    info = week_info(parse_day(args.date, root), root)
+    # 第6轮：周报同「个人认知教练」定位；writing_brief 只含规则要点与画像路径，不含画像内容。
+    info["writing_brief"] = writing_brief(root, "week")
+    emit(info)
     return 0
 
 
 # ---- 第5轮 t53u：日报新格式（正文≤400放最前，非正文信息在分隔线之后） ----
+# ---- 第6轮 t55u：个人认知教练定位——正文＝判断与长进，不是新闻摘要 ----
 
 DAILY_SUMMARY_HEADING_RE = re.compile(r"^##\s*今日摘要\s*$")
 DAILY_SEPARATOR_RE = re.compile(r"^---\s*$")
-NON_BODY_HEADING = "## 以下为非正文信息（统计 / 降级 / 来源 / 路径）"
+NON_BODY_HEADING = "## 以下为非正文信息（今日材料 / 统计 / 降级 / 来源 / 路径）"
+
+# 本地画像配置：只放使用者选定的数据目录，空白模板由 init/migrate-config 补建，
+# 已存在绝不覆盖；真实填写内容绝不进公开仓库（仓库只允许虚构示例）。
+COACH_PROFILE_RELATIVE = Path("profile") / "coach-profile.json"
+COACH_PROFILE_FIELDS = (
+    "schema_version", "role_context", "focus_areas", "priorities", "tone", "avoid", "notes",
+)
+COACH_PROFILE_TEMPLATE = {
+    "schema_version": 1,
+    "role_context": "",
+    "focus_areas": [],
+    "priorities": [],
+    "tone": "",
+    "avoid": [],
+    "notes": "",
+}
+
+
+def coach_profile_template_json() -> str:
+    return json.dumps(COACH_PROFILE_TEMPLATE, ensure_ascii=False, indent=2) + "\n"
+
+
+DAILY_PLACEHOLDER_MARK = "【待撰写】"
+DAILY_PLACEHOLDER_BODY = (
+    "【待撰写】请按“个人认知教练”写法（先判断→与你的关系→最多一个小动作；"
+    "先读 profile/coach-profile.json）撰写本段，≤400字；材料见下方“今日材料”。"
+)
+
+# 新格式正文禁用语句：命中即不合格（exit 2）。violations 只给规则名/提示/字符序号，
+# 绝不回显匹配到的原文。旧格式（无「## 今日摘要」）不查禁用语句；非正文部分不检查。
+FORBIDDEN_BODY_RULES = (
+    ("title_marks", re.compile(r"[《》]"),
+     "正文不得出现文章/视频标题（书名号）；标题清单与一句话要点放分隔线后的「今日材料」小节。"),
+    ("count_phrase", re.compile(r"共\s*(?:有\s*)?[0-9一二三四五六七八九十百两]+\s*(?:条|篇|个)|今日共|新记录"),
+     "正文不堆数量统计（共N条/篇/个、今日共、新记录式计数）；数量统计放分隔线之后的非正文小节。"),
+    ("suggest_read", re.compile(r"建议(?:只|先)?(?:精读|细读|略读|二选一|必读)|二选一"),
+     "正文不做新闻摘要式筛选指令（精读/略读/二选一类措辞）；给判断与长进，读哪篇的取舍放「今日材料」。"),
+    ("skippable", re.compile(r"可(?:以)?略过|无需处理|可(?:以)?跳过"),
+     "正文不写「可略过/无需处理」式交代；没价值的内容直接不提。"),
+    ("placeholder", re.compile(re.escape(DAILY_PLACEHOLDER_MARK)),
+     "正文仍是无人值守占位草稿：须由 Agent 先读本地画像，按「个人认知教练」写法撰写并通过校验后才能交付。"),
+)
+
+
+def writing_brief(root: Path | None = None, kind: str = "daily") -> dict:
+    """写法规则要点＋本地画像文件路径。不读取、不包含任何画像内容。"""
+    profile_path = str(root / COACH_PROFILE_RELATIVE) if root else COACH_PROFILE_RELATIVE.as_posix()
+    brief = {
+        "positioning": "个人认知教练，不是新闻摘要：产出是判断与长进，不是内容复述。",
+        "profile_file": profile_path,
+        "profile_policy": ("撰写前先读该本地画像文件；缺失或空白时按通用定位写并提示用户补全；"
+                           "画像内容绝不进入本 JSON、对话复述或公开仓库。"),
+        "forbidden": [
+            "正文出现文章/视频标题（书名号）",
+            "共N条/篇/个、今日共、新记录式计数",
+            "建议精读/建议只精读/二选一式筛选指令",
+            "可略过/无需处理",
+            "【待撰写】占位未定稿",
+            "大段复制粘贴原文引用",
+        ],
+        "non_body": ("标题清单、数量统计、降级说明、来源链接、路径一律放第一条 --- 之后的非正文小节"
+                     "（今日材料 / 统计 / 降级 / 来源 / 路径）。"),
+    }
+    if kind == "week":
+        brief["rules"] = [
+            "约1000字（目标900–1100），写这一周认知上的变化：修正或加深了哪个常见认知",
+            "讲清与用户自己的关系：工作、做 Agent 产品与工具、投资、生活状态",
+            "给一两个值得持续追的问题，不提前替用户回答",
+            "一篇亲读推荐：说明为什么对用户此刻重要，不是内容摘要；没有合格者宁缺毋滥",
+            "不堆标题、不堆数字；写人话，有真知灼见",
+        ]
+    else:
+        brief["rules"] = [
+            "①先给一两句今天最值得带走的判断",
+            "②再讲这个判断与用户自己的关系：对工作、做 Agent 产品与工具、投资、生活状态意味着什么，修正或加深了哪个常见认知",
+            "③最多一个马上能做的小动作或值得想的问题",
+            "④不列文章标题、不堆数字（只可保留一个支撑结论的关键数字），没价值的内容直接不提",
+            "⑤用户转给自己的随笔、情绪图也是信号，反映最近在想什么，可以点到、不说教",
+            "⑥写人话，有真知灼见；正文≤400字（含标点）",
+        ]
+    return brief
+
+
+def daily_body_status(root: Path, day: date) -> str:
+    """日报正文状态：placeholder（缺失/空白/含占位标记）或 final（已撰写）。"""
+    path = root / "daily" / f"{day.isoformat()}.md"
+    if not path.is_file():
+        return "placeholder"
+    try:
+        body, _fmt = split_daily_body(path.read_text(encoding="utf-8-sig"))
+    except OSError:
+        return "placeholder"
+    if not body.strip() or DAILY_PLACEHOLDER_MARK in body:
+        return "placeholder"
+    return "final"
 
 
 def split_daily_body(text: str) -> tuple[str, str]:
@@ -806,23 +907,33 @@ def command_validate_daily(args: argparse.Namespace) -> int:
     count = len(re.sub(r"\s+", "", body))
     too_long = count > args.limit
     empty = fmt == "new" and count == 0
+    violations: list[dict] = []
+    if fmt == "new":
+        # 第6轮：新格式正文查禁用语句；只报规则名/提示/字符序号，不回显匹配原文。
+        for rule, pattern, hint in FORBIDDEN_BODY_RULES:
+            match = pattern.search(body)
+            if match:
+                violations.append({"rule": rule, "hint": hint, "position": match.start()})
+    ok = not (too_long or empty or violations)
     result = {
-        "ok": not (too_long or empty),
+        "ok": ok,
         "file": str(path),
         "format": fmt,
         "count_non_whitespace": count,
         "limit": args.limit,
         "remaining": args.limit - count,
+        "violations": violations,
         "rule": ("新格式：「## 今日摘要」与之后第一条 --- 之间的正文非空白字符（含标点、不含标题）≤limit，"
-                 "正文不可空白；统计/降级/来源/路径等非正文不计字数。"
-                 "旧格式（无「## 今日摘要」）兼容旧规则：第一个独立 --- 前全部非空白字符（含标题）。"),
+                 "正文不可空白，且不得命中禁用语句（书名号标题/计数/建议精读类/可略过类/占位草稿）；"
+                 "violations 只给规则名、提示与正文内字符序号（0起），不回显原文。"
+                 "统计/降级/来源/路径/今日材料等非正文不计字数、不查禁用语句。"
+                 "旧格式（无「## 今日摘要」）兼容旧规则：第一个独立 --- 前全部非空白字符（含标题），不查禁用语句。"),
     }
     if empty:
-        result["error"] = "「## 今日摘要」正文为空：请写出可操作建议（≤400字），非正文信息放分隔线之后。"
+        result["error"] = ("「## 今日摘要」正文为空：请按「个人认知教练」写法给出判断与长进（≤400字），"
+                           "非正文信息放分隔线之后。")
     emit(result)
-    if too_long or empty:
-        return 2
-    return 0
+    return 0 if ok else 2
 
 
 def command_status(args: argparse.Namespace) -> int:
@@ -1041,29 +1152,30 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
 
 def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict,
                      paths: dict | None = None) -> str:
-    """无人值守时的诚实日摘草稿（第5轮新格式）。
+    """无人值守时的诚实日摘草稿（第6轮：正文＝占位，材料入非正文）。
 
-    结构：`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字，先给“建议读/看什么、
-    为什么”的可操作建议）→ `---` → 非正文信息（统计/降级/来源/路径）。Agent 可再精修。
+    脚本不替 Agent 写判断：正文是一行【待撰写】占位（validate-daily 的 placeholder
+    规则判为不合格，保证未定稿不会被当成最终日报）。标题清单与每条一句话要点放
+    「今日材料」小节；统计/降级/来源/路径照旧。Agent 须先读 profile/coach-profile.json，
+    按「个人认知教练」写法（先判断→与你的关系→最多一个小动作）撰写正文后交付。
     """
-    readable = [e for e in extracts if str(e.get("status", "")).startswith("全文已读") and e.get("source", "").startswith("http")]
 
-    def make_body(items: list[dict]) -> str:
-        if not items:
-            return "今天没有值得打断你的内容。可略过；统计与来源见下方非正文信息。"
-        parts = ["今天建议按顺序读/看（均已抽到全文，先看结论再决定是否亲读）："]
-        for index, item in enumerate(items[:3], start=1):
-            title = (item.get("title") or "无标题").strip()[:40]
-            carrier = item.get("carrier") or "链接"
-            parts.append(f"{index}. 《{title}》（{carrier}）：全文已读，值得优先看。")
-        parts.append("其余条目与统计见下方非正文信息；最终判断留给亲读。")
-        return "\n".join(parts)
+    def material_line(entry: dict) -> str:
+        kind = entry.get("type")
+        title = (entry.get("title") or ("用户随笔" if kind == "note" else "无标题")).strip()[:40]
+        carrier = entry.get("carrier") or kind or "链接"
+        status = str(entry.get("status") or "状态未知")
+        text = str(entry.get("text") or "").strip()
+        if text:
+            point = re.split(r"(?<=[。！？!?])", text, maxsplit=1)[0].strip()[:60]
+        else:
+            point = "无机器可读文本（待识图/字幕/附件解析）"
+        if point and point[-1] not in "。！？!?":
+            point += "。"
+        worth = "候选（全文已读，供撰写正文时取舍）" if status.startswith("全文已读") else f"暂不（{status}）"
+        return f"- [{entry.get('id', '?')}] 《{title}》（{carrier}｜{status}）：{point}亲读：{worth}"
 
-    body_text = make_body(readable)
-    while len(re.sub(r"\s+", "", body_text)) > DAILY_LIMIT and readable:
-        readable.pop()
-        body_text = make_body(readable)
-
+    materials = "\n".join(material_line(e) for e in extracts) or "- 今天没有条目。"
     sources = "\n".join(
         f"- [{e['id']}] 《{(e.get('title') or '无标题').strip()[:40]}》（{e.get('status', '')}）：{e.get('source', '')}"
         for e in extracts if str(e.get("status", "")).startswith("全文已读")
@@ -1079,8 +1191,9 @@ def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict,
     extracts_dir = paths.get("extracts", str(root / "memory" / "extracts" / day.isoformat()))
     evidence_dir = paths.get("evidence", str(root / "archive" / day.isoformat()))
     return (
-        f"# 破万卷日报 {day.isoformat()}\n\n## 今日摘要\n\n{body_text}\n\n---\n\n"
+        f"# 破万卷日报 {day.isoformat()}\n\n## 今日摘要\n\n{DAILY_PLACEHOLDER_BODY}\n\n---\n\n"
         f"{NON_BODY_HEADING}\n\n"
+        "**今日材料（标题清单与一句话要点；正文不引用标题）**\n" + materials + "\n\n"
         "**统计（仅本次投喂）**\n"
         f"- 收到 {stats['total']} 条；唯一 {stats['unique']} 条；重复跳过 {stats['duplicate']} 条\n"
         f"- 完整抽取 {stats['read']} 条；失败 {stats['failed']} 条\n"
@@ -1093,7 +1206,8 @@ def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict,
         f"- 失败清单：{failures_path}\n"
         f"- 抽取：{extracts_dir}\n"
         f"- 证据：{evidence_dir}\n"
-        "- 本草稿由 run-daily 自动生成；Agent 可精修正文，不覆盖已存在的日报。\n"
+        "- 本草稿由 run-daily 自动生成：正文为占位（draft_is_placeholder=true），须由 Agent 先读 "
+        "profile/coach-profile.json，按「个人认知教练」写法撰写正文并通过 validate-daily 后交付；不覆盖已存在的日报。\n"
     )
 
 
@@ -1264,6 +1378,10 @@ def command_run_daily(args: argparse.Namespace) -> int:
         }), encoding="utf-8")
         daily_created = True
     code, validation = call_captured(command_validate_daily, file=str(daily_file), limit=DAILY_LIMIT)
+    body_status = daily_body_status(root, day)
+    if body_status == "placeholder":
+        logger.log("日摘正文为占位草稿（draft_is_placeholder=true）：须由 Agent 先读 profile/coach-profile.json，"
+                   "按「个人认知教练」写法撰写正文并通过 validate-daily 后交付。")
 
     # ⑦ notes：只在缺失时写（不覆盖历史记录）
     notes_file = root / "notes" / f"{day.isoformat()}.md"
@@ -1320,6 +1438,8 @@ def command_run_daily(args: argparse.Namespace) -> int:
         "todo": len(todo),
         "read_full": stats["read"], "elapsed_seconds": elapsed, "budget_seconds": budget,
         "daily": str(daily_file), "daily_created": daily_created, "daily_valid": validation["ok"],
+        "draft_is_placeholder": body_status == "placeholder",
+        "writing_brief": writing_brief(root, "daily"),
         "failures_file": str(failures_file), "log": str(logger.path), "run_state": str(state_file),
         "resume": "重跑同一命令即可续跑：已完成条目跳过，失败条目重试，pending 条目补做。",
     })
@@ -1433,12 +1553,14 @@ def command_daily_summary(args: argparse.Namespace) -> int:
         "items_total": len(items), "items_in_range": in_range,
         "excluded_stale": excluded_stale,
         "daily_path": str(root / "daily" / f"{day.isoformat()}.md"),
+        "body_status": daily_body_status(root, day),
         "archive_files": archive_files,
         "archive_dir": str(archive_dir) if archive_dir is not None else None,
         "zip_sha_prefix": (zip_sha or "")[:12] or None,
         "summary_path": str(summary_file),
         "rule": ("只统计 message_time 落在本次入档新消息范围内的条目；excluded_stale 为被排除的"
-                 "遗留/无时间条目数。images 取存档记录 attachments.new；全重复时 range 为 null。"),
+                 "遗留/无时间条目数。images 取存档记录 attachments.new；全重复时 range 为 null。"
+                 "body_status：日报正文含【待撰写】占位/缺失/空白为 placeholder，已撰写为 final。"),
     }
     summary_file.parent.mkdir(parents=True, exist_ok=True)
     summary_file.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -1524,8 +1646,58 @@ def command_migrate_config(args: argparse.Namespace) -> int:
         if value is not None:
             config["archive_dir"] = str(value)
             added.append("archive_dir")
+    # 第6轮 t55u：旧目录补建本地画像空白模板；已存在绝不覆盖。
+    if write_if_absent(root / COACH_PROFILE_RELATIVE, coach_profile_template_json()):
+        added.append("profile/coach-profile.json")
     save_config(root, config)
     emit({"ok": True, "version": VERSION, "added": added, "config": str(root / "config.json")})
+    return 0
+
+
+def command_coach_profile(args: argparse.Namespace) -> int:
+    """第6轮：只报告本地画像的路径与填写状态，绝不打印或返回画像内容。"""
+    root = root_path(args.root)
+    path = root / COACH_PROFILE_RELATIVE
+    exists = path.is_file()
+    parse_ok = True
+    filled_fields: list[str] = []
+    missing_fields: list[str] = list(COACH_PROFILE_FIELDS)
+    if exists:
+        data = None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(data, dict):
+                data = None
+                parse_ok = False
+        except (OSError, ValueError):
+            # JSONDecodeError 是 ValueError 子类；不回显异常文本，避免带出文件内容。
+            parse_ok = False
+        if parse_ok and data is not None:
+            filled_fields = []
+            missing_fields = []
+            for field in COACH_PROFILE_FIELDS:
+                value = data.get(field)
+                if isinstance(value, str):
+                    filled = bool(value.strip())
+                elif isinstance(value, list):
+                    filled = len(value) > 0
+                else:
+                    filled = value is not None
+                (filled_fields if filled else missing_fields).append(field)
+    filled = exists and parse_ok and not missing_fields
+    emit({
+        "ok": True,
+        "path": str(path),
+        "exists": exists,
+        "parse_ok": parse_ok,
+        "filled": filled,
+        "filled_fields": filled_fields,
+        "missing_fields": missing_fields,
+        "privacy": "本命令只报告路径与字段填写状态，不打印画像内容；画像文件绝不进公开仓库。",
+        "next": ("画像已填写：撰写日报/周报前先读它。" if filled else
+                 "画像缺失或空白：运行 init / migrate-config 生成空白模板后由用户填写；"
+                 "撰写日报/周报时先读该文件，缺失或空白则按通用定位写并提示用户补全。"),
+    })
     return 0
 
 
@@ -1586,10 +1758,14 @@ def build_parser() -> argparse.ArgumentParser:
     week.add_argument("--root", help="可选数据目录，用于返回对应文件路径和时区")
     week.set_defaults(func=command_week)
 
-    validate = sub.add_parser("validate-daily", help="校验日报正文≤400字（新格式：今日摘要与第一条---之间；旧格式兼容）")
+    validate = sub.add_parser("validate-daily", help="校验日报正文≤400字＋新格式禁用语句（书名号/计数/建议精读类/可略过类/占位）；旧格式兼容")
     validate.add_argument("--file", required=True)
     validate.add_argument("--limit", type=int, default=DAILY_LIMIT)
     validate.set_defaults(func=command_validate_daily)
+
+    coach = sub.add_parser("coach-profile", help="只报告本地画像 profile/coach-profile.json 的路径与填写状态（不打印内容）")
+    coach.add_argument("--root", required=True)
+    coach.set_defaults(func=command_coach_profile)
 
     status = sub.add_parser("status", help="检查当天文件、档案确认状态、上次运行与失败清单")
     status.add_argument("--root", required=True)
@@ -1638,7 +1814,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--skip-browser", action="store_true", help="跳过浏览器检测（更快）")
     doctor.set_defaults(func=command_doctor)
 
-    migrate = sub.add_parser("migrate-config", help="补齐 v1.0.0 配置字段（不覆盖已有值）")
+    migrate = sub.add_parser("migrate-config", help="补齐 v1.0.0 配置字段与本地画像空白模板（不覆盖已有值/文件）")
     migrate.add_argument("--root", required=True)
     migrate.add_argument("--archive-dir", help="落盘存档目录（写入 config.archive_dir；缺省取每用户默认文件）")
     migrate.set_defaults(func=command_migrate_config)

@@ -146,7 +146,10 @@ class RunDailyTests(unittest.TestCase):
         self.assertIn("全文已读（UP主CC字幕）", statuses)
         daily = Path(result["daily"])
         self.assertTrue(daily.is_file())
-        self.assertTrue(result["daily_valid"])
+        # 第6轮：无人值守草稿正文为占位，validator 判不合格（保证未定稿不被当成最终日报）
+        self.assertFalse(result["daily_valid"])
+        self.assertTrue(result["draft_is_placeholder"])
+        self.assertIn("writing_brief", result)
         self.assertIn("https://example.com/a", daily.read_text(encoding="utf-8"))
         log_text = Path(result["log"]).read_text(encoding="utf-8")
         self.assertIn("预算报告", log_text)

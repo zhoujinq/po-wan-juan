@@ -1,4 +1,4 @@
-﻿# 破万卷 v1.0.0 · 每日 22:00 投喂提醒（当前用户，无需管理员）
+﻿# 破万卷 v1.1.0 · 每日 22:00 投喂提醒（当前用户，无需管理员）
 # 安装/更新会把本脚本复制到数据目录 runtime\daily-reminder.ps1，计划任务指向该副本。
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
 param(
@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
-$ScriptVersion = '1.0.0'
+$ScriptVersion = '1.1.0'
 
 if ($Version) {
     Write-Output "破万卷提醒脚本 v$ScriptVersion"

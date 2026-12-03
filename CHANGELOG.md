@@ -1,6 +1,19 @@
 # 更新日志
 
-> **废弃声明**：以下 v0.2.2 及更早条目中提到的「阅读卡片」「知识地图」「日摘三要素（最值得知道/与你何干/留给你判断）」「写死本机默认路径」均为**已废弃做法**，仅作历史留痕，**不是现行提示或现行能力**。现行版本见 v1.0.0：面向人的输出只有 ≤400 字日摘与约 1000 字周总结，存放目录由使用者选定，每日投喂是一行话＋zip。
+> **废弃声明**：以下 v0.2.2 及更早条目中提到的「阅读卡片」「知识地图」「日摘三要素（最值得知道/与你何干/留给你判断）」「写死本机默认路径」均为**已废弃做法**，仅作历史留痕，**不是现行提示或现行能力**。现行版本见 v1.1.0（在 v1.0.0 基础上冻结写法标准并统一跨 Agent 交付）：面向人的输出只有 ≤400 字日摘与约 1000 字周总结，存放目录由使用者选定，每日投喂是一行话＋zip。
+
+## v1.1.0（跨 Agent 满血版：冻结写法标准，任何 Agent 同格式同质量）
+
+- **写法标准冻结**：新增 `references/coach-writing-standard.md`，把已验收的「个人认知教练」日报写法定成唯一标准——先亮判断（优先用使用者自己写给自己的话）→ 落到当天真实决定 → 连到长期成长 → 结尾只有一个「小动作：……」；≤400 字，正文无标题、计数、链接、清单。
+- **金标准与反例（全部虚构）**：`references/gold/` 三份金标准日报＋对应虚构聊天输入（工作取舍、投资纪律、备考与状态）；`references/counter/` 四份反例（新闻流水账、占位稿、堆标题计数、泛泛说教）。
+- **硬性验收 `validate-daily --strict`**：在原禁用语句之外新增 `bullet_digest`、`heading_in_body`、`url_in_body`、`path_in_body`、`digest_phrase`、`too_short`、`lead_takeaway`、`user_anchor`、`missing_action`/`too_many_actions`、`missing_materials`、`legacy_format`；只报规则名/提示/序号，不回显原文。不加 `--strict` 时行为与 v1.0.0 完全一致。
+- **`finish-daily` 收尾命令**：严格验收通过 → 写结果摘要 → 弹一次「破万卷·今日结果」系统窗；不通过退出码 2、不弹窗，给出 `violations` 供 Agent 改写（写→验→改闭环，最多 3 轮）。
+- **跨平台弹窗**：Windows 后台拉起 `show-result.ps1`（不阻塞 Agent）；macOS `osascript`；Linux `notify-send`；无桌面时 `popup.method=stdout` 返回同一份文案。`POWANJUAN_POPUP` 可强制方式。`run-daily --notify` 在非 Windows 上也改走同一套。
+- **跨 Agent 接入层**：新增 `adapters/`（Grok Bot、豆包工作 CLI 交接提示词、Workbuddy 尽力适配、通用 Agent 系统提示词），全部指向同一份 `SKILL.md`、同一份写法标准和同一个校验器。`SKILL.md` 新增「v1.1.0 跨 Agent 统一交付（强制）」五步。
+- **`writing_brief`** 增加 `standard_file`、`gold_examples`、`finish_command`。
+- **隐私清理**：移除仓库根目录两份私人随手记（`11-30水一篇`、`需求草稿.txt`）；新增密钥/手机号/微信号/虚构链接守卫测试。B站 CDP 组件（`bili_cc.py`、`edge-debug-helper`）本版未改动，组件版本保持 1.0.0。
+- **测试**：原 201 项全部保留并在 Linux CI 上也能通过（两项 Windows 专属断言改为在测试里模拟平台）；新增 32 项，共 233 项。
+- **小修**：`migrate-config` 现在会为 `init` 写入的 `archive_dir: null` 补上 `--archive-dir`（`""`/`false` 仍表示显式禁用，不改）。
 
 ## v1.0.0（相对 v0.2.3 · 可日常干活）
 

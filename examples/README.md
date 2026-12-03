@@ -26,7 +26,7 @@ python examples/build_example.py
 校验虚构日摘：
 
 ```bash
-python po-wan-juan/scripts/powanjuan.py validate-daily --file examples/日摘-虚构示例.md
+python po-wan-juan/scripts/powanjuan.py validate-daily --strict --file examples/日摘-虚构示例.md
 ```
 
 真实投喂请放在仓库之外的个人数据目录；本目录永远只放虚构数据。用户画像同理：真实 `coach-profile.json` 只放本地数据目录 `profile/`（`init` 生成空白模板，已存在绝不覆盖），仓库只保留上面的虚构示例。

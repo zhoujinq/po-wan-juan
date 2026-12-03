@@ -2,10 +2,31 @@
 
 **定位一句话：个人认知教练，不是新闻摘要。** 一个可安装的个人阅读分身 Skill：每天把你投喂的微信聊天导出 zip 消化掉——**先去重（批内＋跨天）→ 按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR）→ 合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是标题清单）**，一天约 100 条在 30–60 分钟内完成。完整抽取与消化知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结（这一周认知上的变化），并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
 
-**公开演示 v1.0.0**：https://zhoujinq.github.io/po-wan-juan/  
+**公开演示 v1.1.0**：https://zhoujinq.github.io/po-wan-juan/  
 **Skill 目录**：[`po-wan-juan/`](po-wan-juan/) · **安装与启动**：[`docs/安装与启动.md`](docs/安装与启动.md)
 
-> 公开网站只是介绍与虚构演示，不处理真实记录。你的聊天、档案、评测集和知识库只保存在仓库之外的本地数据目录，不应上传到这个仓库。预览页为 v1.0.0 每日循环形态（一行投喂、≤400 字日摘、每周亲读、健壮流水线与自检）。
+> 公开网站只是介绍与虚构演示，不处理真实记录。你的聊天、档案、评测集和知识库只保存在仓库之外的本地数据目录，不应上传到这个仓库。预览页为 v1.0.0 起的每日循环形态（一行投喂、≤400 字日摘、每周亲读、健壮流水线与自检）。
+
+## v1.1.0 跨 Agent 快速上手（Grok Bot / 豆包工作 / Workbuddy / 任何 Agent）
+
+不管在哪个 Agent 里用，**你每天做的事都一样**：发「破万卷：这是今天的聊天记录」，附上当天的微信聊天导出 zip（或文本）。Agent 会写日报、按同一个标准硬性验收、存档并做消息级去重，最后弹一次系统窗「破万卷·今日结果」（耗时、分析时间范围、各类计数、日报路径）。格式和质量不因 Agent 不同而变。
+
+| Agent | 怎么接 |
+|---|---|
+| **Grok Bot** | 把发布页的 `po-wan-juan-skill-v1.1.0.zip` 发给它，说“装成我的破万卷 skill，数据目录用 <你的目录>”。详见 [`adapters/grok-bot.md`](po-wan-juan/adapters/grok-bot.md) |
+| **豆包工作 CLI** | 每天把 [`adapters/doubao-work.md`](po-wan-juan/adapters/doubao-work.md) 里的交接提示词贴进去（填好 zip 路径和日期） |
+| **Workbuddy** | 把 [`adapters/generic-agent.md`](po-wan-juan/adapters/generic-agent.md) 的提示词放进自定义指令，见 [`adapters/workbuddy.md`](po-wan-juan/adapters/workbuddy.md) |
+| **其他 Agent** | 同上，用 `generic-agent.md`（需要能读文件、跑 Python 3.10+） |
+
+所有 Agent 都走同一条命令链：
+
+```bash
+python po-wan-juan/scripts/powanjuan.py run-daily    --root "<数据目录>" --zip "<今天的zip>" --date YYYY-MM-DD
+# Agent 读画像与抽取，替换「## 今日摘要」下的【待撰写】为正文
+python po-wan-juan/scripts/powanjuan.py finish-daily --root "<数据目录>" --date YYYY-MM-DD --agent-seconds <秒>
+```
+
+`finish-daily` 先跑 `validate-daily --strict`，不过就不弹窗、返回 `violations` 让 Agent 改写（最多 3 轮）。写法标准见 [`references/coach-writing-standard.md`](po-wan-juan/references/coach-writing-standard.md)；三份虚构金标准在 [`references/gold/`](po-wan-juan/references/gold/)，四份必须判不合格的反例在 [`references/counter/`](po-wan-juan/references/counter/)。
 
 ## 它做什么
 
@@ -45,7 +66,8 @@ python po-wan-juan/scripts/powanjuan.py start-daily --root "<数据目录>" --re
 python po-wan-juan/scripts/powanjuan.py ingest --root "<数据目录>" --date 2026-11-28 --text "一条虚构测试记录"
 python po-wan-juan/scripts/powanjuan.py dedupe-items --file "<条目清单.jsonl>" --root "<数据目录>" --commit
 python po-wan-juan/scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<投喂.zip>" --date 2026-11-28
-python po-wan-juan/scripts/powanjuan.py validate-daily --file "<数据目录>/daily/2026-11-28.md"
+python po-wan-juan/scripts/powanjuan.py validate-daily --strict --file "<数据目录>/daily/2026-11-28.md"
+python po-wan-juan/scripts/powanjuan.py finish-daily --root "<数据目录>" --date 2026-11-28 --agent-seconds 1500
 python po-wan-juan/scripts/powanjuan.py coach-profile --root "<数据目录>"
 python po-wan-juan/scripts/powanjuan.py week --date 2026-11-28 --root "<数据目录>"
 python po-wan-juan/scripts/powanjuan.py daily-summary --root "<数据目录>" --date 2026-11-28
@@ -166,12 +188,13 @@ python -m unittest discover -s tests -v
 
 ```text
 .
-├── index.html                 # GitHub Pages 公开入口（v1.0.0）；无后端、无外部运行依赖
+├── index.html                 # GitHub Pages 公开入口（v1.1.0）；无后端、无外部运行依赖
 ├── 破万卷.html                # 初始介绍页原稿，保留作历史记录
 ├── po-wan-juan/               # 可安装的完整 Skill
 │   ├── SKILL.md               # 产品主路径：选择加入 → zip 投喂 → 去重 → 消化 → 日摘/记忆/档案
 │   ├── README.md              # 包内安装与启动速览
-│   ├── references/            # 每日循环契约、分载体轻量抽取流程、数据与抽取模板、评分方法
+│   ├── references/            # 每日循环契约、写法标准、虚构金标准/反例、分载体抽取流程、数据模板、评分方法
+│   ├── adapters/              # v1.1.0：Grok Bot / 豆包工作 / Workbuddy / 通用 Agent 接入说明
 │   └── scripts/               # 本地数据工具与 Windows 提醒脚本
 ├── examples/                  # 虚构投喂 zip 与虚构日摘（可复现生成）
 ├── tools/                     # Skill 安装 zip 打包脚本

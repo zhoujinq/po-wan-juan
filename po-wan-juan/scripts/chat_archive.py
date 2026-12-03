@@ -38,7 +38,7 @@ import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 # 产品默认存档目录不写死在仓库里（隐私边界：仓库不含个人绝对路径）。
 # 每用户默认文件：%LOCALAPPDATA%\PoWanJuan\archive-dir.txt（仓库外，一行路径）；
 # 也可由数据目录 config.archive_dir 或 CLI --archive-dir 指定/覆盖。

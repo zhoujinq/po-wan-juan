@@ -10,7 +10,9 @@ import socket
 import struct
 import sys
 import tempfile
+import os
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,7 +191,9 @@ class DetectTests(unittest.TestCase):
                 "cookie_db_locked": browser == "edge",
                 "app_bound_encryption": True,
             }
-            report = bili_cc.detect_browsers(None, None)
+            # LOCALAPPDATA 只在 Windows 存在；在任意 CI 平台上给一个虚构值
+            with mock.patch.dict(os.environ, {"LOCALAPPDATA": "虚构LocalAppData"}):
+                report = bili_cc.detect_browsers(None, None)
             self.assertTrue(report["ok"])
             self.assertTrue(any("独占锁" in h for h in report["hints"]))
             self.assertTrue(any("应用绑定加密" in h for h in report["hints"]))

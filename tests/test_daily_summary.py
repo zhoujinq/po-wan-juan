@@ -360,7 +360,9 @@ class DailyPipelineT53uTests(unittest.TestCase):
             calls.append(cmd)
             return SimpleNamespace(returncode=0)
 
-        with mock.patch.object(powanjuan.subprocess, "run", side_effect=fake_run):
+        # Windows 路径（show-result.ps1）：在任意 CI 平台上模拟 win32
+        with mock.patch.object(powanjuan.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(powanjuan.sys, "platform", "win32"):
             code, result = self.run_daily(self.standard_zip(), notify=True)
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 1)

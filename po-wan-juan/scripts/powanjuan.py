@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.0.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检与输出校验工具。"""
+"""破万卷 v1.1.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -25,9 +25,10 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
+SKILL_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_BUDGET_SECONDS = 1800
 DEFAULT_ITEM_TIMEOUT = 90
 
@@ -824,6 +825,60 @@ FORBIDDEN_BODY_RULES = (
 )
 
 
+# ---- v1.1.0：「个人认知教练」硬性验收（--strict / finish-daily 默认开启） ----
+# 把 12-03 被验收的写法冻结成可机检的规则：任何 Agent 写出的正文都要过同一道门。
+# 只给规则名/提示/字符序号，绝不回显原文。旧格式（无「## 今日摘要」）一律判不合格。
+STRICT_MIN_BODY = 150
+ACTION_MARK_RE = re.compile(r"小动作|值得想的问题")
+LEAD_TAKEAWAY_RE = re.compile(r"带走|判断|想明白|最值得|最要紧|一句话")
+STRICT_BODY_RULES = (
+    ("bullet_digest", re.compile(r"(?m)^\s*(?:[-*•·]\s|\d+\s*[.、)）]|[①②③④⑤⑥⑦⑧⑨⑩]|\[\d{8}-\d{3}\])"),
+     "正文不能是条目清单/新闻流水账：写成连贯的人话段落；条目清单放「今日材料」。"),
+    ("heading_in_body", re.compile(r"(?m)^\s*#"),
+     "正文里不能再出现小标题；正文是一段（或几段）连贯的话。"),
+    ("url_in_body", re.compile(r"https?://|www\.", re.IGNORECASE),
+     "正文不放链接；来源链接放分隔线之后的「来源链接」小节。"),
+    ("path_in_body", re.compile(r"[A-Za-z]:\\|(?:^|[\s(（])/(?:home|Users|daily|memory|archive)/"),
+     "正文不放本地路径；路径放分隔线之后的「存档与路径」小节。"),
+    ("digest_phrase", re.compile(r"今日要闻|今日速览|新闻摘要|要闻速递|本期|盘点|一句话要点|要点如下|以下是|今天读了|今天转了|今天收藏了"),
+     "这是新闻摘要/流水账口吻：破万卷是个人认知教练，正文写判断与长进，不复述读了什么。"),
+)
+
+
+def strict_body_violations(body: str, fmt: str, rest: str) -> list[dict]:
+    """v1.1.0 硬性验收：个人认知教练标准（先判断→落到他自己的决定→连到长期成长→一个小动作）。"""
+    if fmt != "new":
+        return [{"rule": "legacy_format", "position": 0,
+                 "hint": "必须用新格式：# 破万卷日报 <日期> → ## 今日摘要 → 正文 → --- → 今日材料等非正文。"}]
+    out: list[dict] = []
+    compact = re.sub(r"\s+", "", body)
+    if 0 < len(compact) < STRICT_MIN_BODY:
+        out.append({"rule": "too_short", "position": 0,
+                    "hint": f"正文少于 {STRICT_MIN_BODY} 字：一两句话撑不起「判断→与你的关系→长期成长→小动作」，请写满 250–400 字。"})
+    for rule, pattern, hint in STRICT_BODY_RULES:
+        match = pattern.search(body)
+        if match:
+            out.append({"rule": rule, "hint": hint, "position": match.start()})
+    lead = compact[:90]
+    if compact and not LEAD_TAKEAWAY_RE.search(lead):
+        out.append({"rule": "lead_takeaway", "position": 0,
+                    "hint": "开头 90 字内要先亮出今天最值得带走的判断（优先用他自己转给自己的那句话）。"})
+    if body.count("你") < 3:
+        out.append({"rule": "user_anchor", "position": 0,
+                    "hint": "正文要落到「你」身上：这个判断怎样落进你今天的决定、和你的长期成长有什么关系（至少 3 处「你」）。"})
+    actions = ACTION_MARK_RE.findall(body)
+    if not actions:
+        out.append({"rule": "missing_action", "position": 0,
+                    "hint": "结尾要有且只有一个具体小动作，写成「小动作：……」（或「值得想的问题：……」）。"})
+    elif len(actions) > 1:
+        out.append({"rule": "too_many_actions", "position": body.find(actions[1]),
+                    "hint": "只留一个小动作（或一个值得想的问题），多了就成了待办清单。"})
+    if not re.search(r"(?m)^\s*(?:\*\*|#+\s*)?今日材料", rest):
+        out.append({"rule": "missing_materials", "position": 0,
+                    "hint": "分隔线 --- 之后必须有「今日材料」小节（标题清单与一句话要点），以及统计/降级/来源/路径。"})
+    return out
+
+
 def writing_brief(root: Path | None = None, kind: str = "daily") -> dict:
     """写法规则要点＋本地画像文件路径。不读取、不包含任何画像内容。"""
     profile_path = str(root / COACH_PROFILE_RELATIVE) if root else COACH_PROFILE_RELATIVE.as_posix()
@@ -842,6 +897,10 @@ def writing_brief(root: Path | None = None, kind: str = "daily") -> dict:
         ],
         "non_body": ("标题清单、数量统计、降级说明、来源链接、路径一律放第一条 --- 之后的非正文小节"
                      "（今日材料 / 统计 / 降级 / 来源 / 路径）。"),
+        "standard_file": str(SKILL_DIR / "references" / "coach-writing-standard.md"),
+        "gold_examples": [str(p) for p in sorted((SKILL_DIR / "references" / "gold").glob("gold-*.md"))],
+        "finish_command": ("python scripts/powanjuan.py finish-daily --root <数据目录> --date <YYYY-MM-DD> "
+                           "[--agent-seconds N]：硬性验收（--strict）通过才弹结果窗；不通过按 violations 改写后重跑。"),
     }
     if kind == "week":
         brief["rules"] = [
@@ -900,6 +959,12 @@ def split_daily_body(text: str) -> tuple[str, str]:
     return "\n".join(lines[heading_idx + 1:end]), "new"
 
 
+def daily_rest(text: str) -> str:
+    """第一条独立 --- 之后的非正文部分（今日材料/统计/降级/来源/路径）。"""
+    parts = re.split(r"(?m)^\s*---\s*$", text, maxsplit=1)
+    return parts[1] if len(parts) > 1 else ""
+
+
 def command_validate_daily(args: argparse.Namespace) -> int:
     path = Path(args.file).expanduser().resolve()
     text = path.read_text(encoding="utf-8-sig")
@@ -914,6 +979,9 @@ def command_validate_daily(args: argparse.Namespace) -> int:
             match = pattern.search(body)
             if match:
                 violations.append({"rule": rule, "hint": hint, "position": match.start()})
+    strict = bool(getattr(args, "strict", False))
+    if strict:
+        violations.extend(strict_body_violations(body, fmt, daily_rest(text)))
     ok = not (too_long or empty or violations)
     result = {
         "ok": ok,
@@ -923,6 +991,7 @@ def command_validate_daily(args: argparse.Namespace) -> int:
         "limit": args.limit,
         "remaining": args.limit - count,
         "violations": violations,
+        "strict": strict,
         "rule": ("新格式：「## 今日摘要」与之后第一条 --- 之间的正文非空白字符（含标点、不含标题）≤limit，"
                  "正文不可空白，且不得命中禁用语句（书名号标题/计数/建议精读类/可略过类/占位草稿）；"
                  "violations 只给规则名、提示与正文内字符序号（0起），不回显原文。"
@@ -1426,7 +1495,8 @@ def command_run_daily(args: argparse.Namespace) -> int:
                 )
                 logger.log(f"--notify：结果弹窗退出码 {completed.returncode}")
             else:
-                logger.log("--notify：show-result.ps1 仅 Windows 可用，本次跳过弹窗（摘要已落盘）。")
+                popup = show_result_popup(summary, summary["summary_path"])
+                logger.log(f"--notify：非 Windows 结果提示 method={popup['method']} shown={popup['shown']}")
         except Exception as exc:  # 弹窗失败不改变 run-daily 的成败
             logger.log(f"--notify：结果弹窗失败（不影响流水线结果）：{type(exc).__name__}: {exc}")
 
@@ -1568,6 +1638,122 @@ def command_daily_summary(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---- v1.1.0：跨平台结果弹窗 + finish-daily（写完→硬性验收→结果摘要→一次弹窗） ----
+
+POPUP_TITLE = "破万卷·今日结果"
+
+
+def format_duration(seconds: float) -> str:
+    total = int(round(float(seconds)))
+    minutes, rest = divmod(total, 60)
+    return f"{minutes} 分 {rest} 秒" if minutes else f"{rest} 秒"
+
+
+def result_message(summary: dict) -> str:
+    """与 show-result.ps1 的 Get-ResultMessage 同一份文案（耗时/时间范围/计数/路径）。"""
+    lines = []
+    elapsed, agent = summary.get("elapsed_pipeline_seconds"), summary.get("agent_seconds")
+    if elapsed is not None and agent is not None:
+        lines.append(f"本次耗时：脚本 {elapsed} 秒；端到端 {format_duration(agent)}")
+    elif elapsed is not None:
+        lines.append(f"本次耗时：脚本 {elapsed} 秒")
+    elif agent is not None:
+        lines.append(f"本次耗时：端到端 {format_duration(agent)}")
+    else:
+        lines.append("本次耗时：未记录")
+    if summary.get("range_start") and summary.get("range_end"):
+        lines.append(f"分析时间范围：{summary['range_start']} 至 {summary['range_end']}")
+    else:
+        lines.append("分析时间范围：本次无新增消息（全部重复或无时间范围）")
+    lines.append(
+        f"共 {summary.get('messages_new', 0)} 条消息（新增）：文章 {summary.get('articles', 0)} 篇、"
+        f"图文 {summary.get('image_text', 0)} 条、视频 {summary.get('videos', 0)} 个、"
+        f"随笔 {summary.get('notes', 0)} 条、贴图 {summary.get('images', 0)} 张"
+    )
+    lines.append(f"去重跳过 {summary.get('messages_dup', 0)} 条")
+    if summary.get("body_status") == "placeholder":
+        lines.append("正文待 Agent 撰写")
+    if summary.get("daily_path"):
+        lines.append(f"日报：{summary['daily_path']}")
+    return "\n".join(lines)
+
+
+def popup_method(env: dict | None = None) -> str:
+    """选择弹窗方式：POWANJUAN_POPUP=auto|windows|macos|linux|stdout|none 可强制。"""
+    env = os.environ if env is None else env
+    forced = (env.get("POWANJUAN_POPUP") or "auto").strip().lower()
+    if forced != "auto":
+        return forced
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform == "darwin" and shutil.which("osascript"):
+        return "macos"
+    if sys.platform.startswith("linux") and shutil.which("notify-send") and (
+            env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+        return "linux"
+    return "stdout"
+
+
+def show_result_popup(summary: dict, summary_path: str) -> dict:
+    """弹一次「破万卷·今日结果」系统窗；不阻塞 Agent（Windows/macOS 后台拉起）。
+    Windows＝show-result.ps1（点确定打开日报）；macOS＝osascript；Linux＝notify-send；
+    其余（无桌面、CI、远程终端）＝只把同一份文案放进输出 JSON 的 message，由 Agent 原样转给用户。"""
+    message = result_message(summary)
+    method = popup_method()
+    info = {"method": method, "title": POPUP_TITLE, "message": message, "shown": False}
+    try:
+        if method == "windows":
+            script = Path(__file__).resolve().parent / "show-result.ps1"
+            engine = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            subprocess.Popen([str(engine), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                              "-SummaryPath", summary_path], creationflags=flags)
+            info["shown"] = True
+        elif method == "macos":
+            esc = message.replace("\\", "\\\\").replace('"', '\\"')
+            subprocess.Popen(["osascript", "-e",
+                              f'display dialog "{esc}" with title "{POPUP_TITLE}" buttons {{"好"}} default button 1'])
+            info["shown"] = True
+        elif method == "linux":
+            subprocess.run(["notify-send", "-a", "破万卷", POPUP_TITLE, message], timeout=15, check=False)
+            info["shown"] = True
+        elif method == "none":
+            pass
+        else:
+            info["method"] = "stdout"
+    except Exception as exc:  # 弹窗失败不影响结果：退回 stdout 文案
+        info.update({"method": "stdout", "shown": False, "error": f"{type(exc).__name__}: {exc}"})
+    return info
+
+
+def command_finish_daily(args: argparse.Namespace) -> int:
+    """每天收尾唯一入口：硬性验收（--strict）→ 结果摘要 → 一次系统弹窗。
+    验收不通过：退出码 2，返回 violations（只给规则名/提示/序号），不写摘要、不弹窗。"""
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    daily_file = root / "daily" / f"{day.isoformat()}.md"
+    if not daily_file.is_file():
+        emit({"ok": False, "stage": "validate", "error": f"日报不存在：{daily_file}；先 run-daily 再撰写正文。"})
+        return 2
+    code, validation = call_captured(command_validate_daily, file=str(daily_file),
+                                     limit=args.limit, strict=True)
+    if code != 0:
+        emit({"ok": False, "stage": "validate", "version": VERSION, "daily": str(daily_file),
+              "violations": validation.get("violations", []),
+              "count_non_whitespace": validation.get("count_non_whitespace"),
+              "next": "按 violations 的提示改写正文（对照 references/gold/），再重跑 finish-daily；通过前不得交付。"})
+        return 2
+    _, summary = call_captured(command_daily_summary, root=str(root), date=day.isoformat(),
+                               agent_seconds=args.agent_seconds, archive_dir=args.archive_dir)
+    popup = {"method": "none", "shown": False, "message": result_message(summary)} if args.no_popup \
+        else show_result_popup(summary, summary["summary_path"])
+    emit({"ok": True, "version": VERSION, "date": day.isoformat(), "daily": str(daily_file),
+          "count_non_whitespace": validation.get("count_non_whitespace"),
+          "summary_path": summary["summary_path"], "popup": popup,
+          "deliver": "对话里只贴「## 今日摘要」正文（原样）＋日报路径；popup.method=stdout 时把 popup.message 一并贴出。"})
+    return 0
+
+
 def command_doctor(args: argparse.Namespace) -> int:
     root = root_path(args.root)
     config = load_config(root)
@@ -1638,7 +1824,7 @@ def command_migrate_config(args: argparse.Namespace) -> int:
         # 第2轮 t43u：方案B（主 Edge CDP 9222）为默认；null 视为未设置，补默认值
         config["bili"]["connect_port"] = 9222
         added.append("bili.connect_port")
-    if "archive_dir" not in config:
+    if config.get("archive_dir") is None:  # 缺失或 init 写入的 null＝未设置；""/false＝显式禁用
         # 第3轮 t44u：落盘存档目录（仓库外）。默认取每用户默认文件（仓库外），
         # 或 --archive-dir 显式指定；都没有则保持缺失（本次不落盘存档）。
         ca = load_sibling("chat_archive")
@@ -1761,7 +1947,18 @@ def build_parser() -> argparse.ArgumentParser:
     validate = sub.add_parser("validate-daily", help="校验日报正文≤400字＋新格式禁用语句（书名号/计数/建议精读类/可略过类/占位）；旧格式兼容")
     validate.add_argument("--file", required=True)
     validate.add_argument("--limit", type=int, default=DAILY_LIMIT)
+    validate.add_argument("--strict", action="store_true",
+                          help="v1.1.0 硬性验收：个人认知教练标准（先判断/落到你/一个小动作/无清单无链接/必须有今日材料）")
     validate.set_defaults(func=command_validate_daily)
+
+    finish = sub.add_parser("finish-daily", help="v1.1.0 每日收尾：--strict 验收通过→结果摘要→一次系统弹窗（Win/macOS/Linux/stdout）")
+    finish.add_argument("--root", required=True)
+    finish.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    finish.add_argument("--limit", type=int, default=DAILY_LIMIT)
+    finish.add_argument("--agent-seconds", type=float, default=None, help="端到端耗时（秒），含阅读与撰写")
+    finish.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir）")
+    finish.add_argument("--no-popup", action="store_true", help="只验收与写摘要，不弹窗（测试/批处理）")
+    finish.set_defaults(func=command_finish_daily)
 
     coach = sub.add_parser("coach-profile", help="只报告本地画像 profile/coach-profile.json 的路径与填写状态（不打印内容）")
     coach.add_argument("--root", required=True)
@@ -1781,7 +1978,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_daily.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir 与产品默认）")
     run_daily.add_argument("--no-archive", action="store_true", help="本次禁用落盘存档")
     run_daily.add_argument("--notify", action="store_true",
-                           help="结束后写结果摘要并弹「破万卷·今日结果」窗（默认关闭；仅 Windows，测试勿开）")
+                           help="结束后写结果摘要并弹「破万卷·今日结果」窗（默认关闭；Windows/macOS/Linux/stdout）；正式交付请用 finish-daily")
     run_daily.set_defaults(func=command_run_daily)
 
     daily_summary = sub.add_parser("daily-summary", help="写 state/summary-<date>.json 结果摘要：耗时/新消息范围/四类计数/路径（只统计新范围内条目）")
@@ -1814,7 +2011,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--skip-browser", action="store_true", help="跳过浏览器检测（更快）")
     doctor.set_defaults(func=command_doctor)
 
-    migrate = sub.add_parser("migrate-config", help="补齐 v1.0.0 配置字段与本地画像空白模板（不覆盖已有值/文件）")
+    migrate = sub.add_parser("migrate-config", help="补齐 v1.1.0 配置字段与本地画像空白模板（不覆盖已有值/文件）")
     migrate.add_argument("--root", required=True)
     migrate.add_argument("--archive-dir", help="落盘存档目录（写入 config.archive_dir；缺省取每用户默认文件）")
     migrate.set_defaults(func=command_migrate_config)

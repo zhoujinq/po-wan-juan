@@ -1,4 +1,4 @@
-# 破万卷日报写法标准（v1.1.0 冻结版）
+# 破万卷日报写法标准（v1.1.0 冻结，v1.2.0 收尾增补）
 
 本文件是**所有 Agent 共用的唯一写法标准**。无论是 Grok Bot、豆包工作 CLI、Workbuddy，还是任何其他用户自己的 Agent，写出来的日报都必须达到同一个水准，并通过同一个校验器：
 
@@ -69,7 +69,7 @@ python scripts/powanjuan.py validate-daily --strict --file "<数据目录>/daily
 
 1. 先读本地画像 `profile/coach-profile.json`（缺失或空白就按通用定位写，并提醒用户补全），再读全部抽取结果和他的随笔。
 2. 对照 `references/gold/` 里的三份金标准示例，写正文。
-3. 运行 `finish-daily`（内部就是 `validate-daily --strict`）。不通过就按 `violations` 的提示改，最多改 3 轮；3 轮仍不过，如实告诉用户卡在哪条规则，不要硬交。
+3. 运行 `finish-daily`（内部就是 `validate-daily --strict`）。不通过就按 `violations` 的提示改，最多改 3 轮；3 轮仍不过，不要硬交：运行 `finish-daily --give-up`，用系统弹窗告诉用户卡在哪条规则，并在对话里说明。
 4. 通过后才算交付。对话里原样贴出正文，再附上日报路径。
 
 ## 金标准与反例

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="破万卷公开演示：Agent 先读一百条，你保留一篇亲读与最终判断。所有示例均为虚构，个人数据只保存在本地。">
   <meta name="version" content="0.2.3">
-  <title>破万卷 v1.1.0 · Agent 先读，人做判断</title>
+  <title>破万卷 v1.2.0 · Agent 先读，人做判断</title>
   <link rel="icon" href="data:,">
   <style>
     :root {
@@ -316,7 +316,7 @@
             <a class="button" href="#install">创建我的阅读分身</a>
             <a class="button secondary" href="#workflow">看看它怎么读</a>
           </div>
-          <p class="hero-note">公开演示 v1.1.0 · 页面数据均为虚构示例 · 个人数据只保存在你的本地目录</p>
+          <p class="hero-note">公开演示 v1.2.0 · 页面数据均为虚构示例 · 个人数据只保存在你的本地目录</p>
         </div>
 
         <div class="attention-demo" aria-label="破万卷交互示例">
@@ -399,10 +399,10 @@
       <div class="wrap">
         <div class="section-heading">
           <h2>一晚，如何发生。</h2>
-          <p>每晚把当天的微信聊天导出 zip 交给 Agent，把两行提示词「破万卷：这是今天的聊天记录」和「（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）」交给 Agent。它负责去重、轻量抽取，把原文、处理过程与结论分别落盘，下一次还能找到依据。</p>
+          <p>每晚把当天的微信聊天导出 zip 交给 Agent。22:00 弹窗点确定后，会把一份完整执行卡复制到剪贴板——写清要读哪份 Skill、今天的 zip、数据目录、步骤和成果落点。把它连同 zip 贴给任意 Agent，即使是没有前后文的新对话也能稳定产出。</p>
         </div>
         <ol class="flow">
-          <li><time>22:00</time><h3>原生弹窗</h3><p>Windows 提醒出现。点击后复制一行投喂提示词，不自动读取微信。</p><code>USER / ZIP</code></li>
+          <li><time>22:00</time><h3>原生弹窗</h3><p>Windows 提醒出现。点击后复制完整执行卡，不自动读取微信。</p><code>USER / ZIP</code></li>
           <li><time>22:01</time><h3>原样归档</h3><p>文本、链接与附件各就各位；内容哈希阻止重复投喂重复入库。</p><code>inbox/YYYY-MM-DD.md</code></li>
           <li><time>22:02</time><h3>先去重</h3><p>批内与跨天重复一律跳过，只保留首次来源；清单可核验。</p><code>state/item-log.jsonl</code></li>
           <li><time>22:05</time><h3>并行轻量抽取</h3><p>按载体分给 5–10 个子 Agent，每条只抽正文/字幕/识图；读不到就标记，不装作读过。</p><code>memory/extracts/</code></li>
@@ -532,7 +532,7 @@
     <section class="closing">
       <div class="wrap">
         <blockquote>让机器把世界读薄，<br>让你把一篇读厚。</blockquote>
-        <div class="closing-footer"><span>破万卷 · 公开演示 v1.1.0 · <a href="https://github.com/zhoujinq/po-wan-juan" target="_blank" rel="noopener">Skill 源码与文档</a></span><span>灵感来源：<a href="https://jyywiki.cn/GSE/2026/lab1.md" target="_blank" rel="noopener">Lab 1</a> / <a href="https://jyywiki.cn/GSE/2026/lab2.md" target="_blank" rel="noopener">Lab 2</a> / <a href="https://jyywiki.cn/GSE/2026/lab3.md" target="_blank" rel="noopener">Lab 3</a> · 非官方课程作品</span></div>
+        <div class="closing-footer"><span>破万卷 · 公开演示 v1.2.0 · <a href="https://github.com/zhoujinq/po-wan-juan" target="_blank" rel="noopener">Skill 源码与文档</a></span><span>灵感来源：<a href="https://jyywiki.cn/GSE/2026/lab1.md" target="_blank" rel="noopener">Lab 1</a> / <a href="https://jyywiki.cn/GSE/2026/lab2.md" target="_blank" rel="noopener">Lab 2</a> / <a href="https://jyywiki.cn/GSE/2026/lab3.md" target="_blank" rel="noopener">Lab 3</a> · 非官方课程作品</span></div>
       </div>
     </section>
   </main>

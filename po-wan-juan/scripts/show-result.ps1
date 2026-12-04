@@ -1,4 +1,4 @@
-﻿# 破万卷 v1.1.0 · 每日结果摘要弹窗（第5轮 t53u）
+﻿# 破万卷 v1.2.0 · 每日结果摘要弹窗（第5轮 t53u；v1.2.0 增 -FailPath 失败窗）
 # 读 powanjuan.py daily-summary 写出的 state/summary-<date>.json：
 #   标题「破万卷·今日结果」；正文＝耗时/分析范围/新增消息与四类计数/去重跳过/日报路径。
 #   点「确定」用默认程序打开完整日报（Start-Process）；「取消」不打开。
@@ -11,10 +11,34 @@ param(
     [string]$Root,
     [string]$Date,
     [switch]$NoOpen,
-    [switch]$PrintMessage
+    [switch]$PrintMessage,
+    [string]$FailPath,
+    [string]$FailMessage
 )
 
 $ErrorActionPreference = 'Stop'
+$FailTitle = '破万卷·今日结果（未通过）'
+
+if ($FailPath -or $FailMessage) {
+    if ($FailPath) {
+        if (-not (Test-Path -LiteralPath $FailPath)) { throw "失败提示文件不存在：$FailPath" }
+        $FailMessage = Get-Content -LiteralPath $FailPath -Raw -Encoding UTF8
+    }
+    if ($PrintMessage) {
+        [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+        Write-Output $FailMessage
+        exit 0
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show(
+        $FailMessage,
+        $FailTitle,
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Warning
+    )
+    exit 0
+}
+
 
 function Resolve-SummaryPath {
     if ($SummaryPath) { return $SummaryPath }

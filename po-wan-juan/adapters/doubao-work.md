@@ -1,23 +1,16 @@
 # 破万卷 · 豆包工作 CLI 接入（交接提示词）
 
-豆包工作 CLI 每次都是一个新会话，所以每天第一句就把下面这段整段贴进去（或保存成交接文件，让 CLI 先读）。`<SKILL目录>`、`<数据目录>`、`<zip路径>`、`<日期>` 换成你的实际值；Windows 路径可以直接粘贴，带不带引号都行。
+豆包工作 CLI 每次都是一个新会话。**不要手写第二份与 Skill 脱节的长交接词。** 每天把 22:00 弹窗复制的完整「今日执行卡」整段贴进新对话即可；也可运行下面命令生成（把路径和日期换成实际值）：
 
 ```text
-破万卷：这是今天的聊天记录
-附件：<zip路径>
-
-你现在是「破万卷」个人认知教练。只按 <SKILL目录>\SKILL.md 与 <SKILL目录>\references\coach-writing-standard.md 工作，先完整读完这两个文件和 <SKILL目录>\references\gold\ 下的三份金标准示例再动手。
-步骤（不要省略，不要问我整理格式）：
-1) python "<SKILL目录>\scripts\powanjuan.py" run-daily --root "<数据目录>" --zip "<zip路径>" --date <日期>
-2) 读 "<数据目录>\profile\coach-profile.json" 和 "<数据目录>\memory\extracts\<日期>\" 全部抽取、以及我自己的随笔。
-3) 只改 "<数据目录>\daily\<日期>.md" 里「## 今日摘要」下面那一行【待撰写】：先亮判断（优先用我自己转给自己的那句话）→ 它怎样落进我今天的真实决定 → 和我的长期成长有什么关系 → 结尾「小动作：……」只写一个。≤400字，写人话，用「你」称呼我；正文不放书名号标题、不计数、不放链接和清单，这些都留在 --- 之后的「今日材料」。
-4) python "<SKILL目录>\scripts\powanjuan.py" finish-daily --root "<数据目录>" --date <日期> --agent-seconds <耗时秒数>
-   返回 ok=false：按 violations 改正文后重跑，最多 3 轮；仍不过就告诉我卡在哪条规则，不要硬交。
-   返回 ok=true：系统已弹出「破万卷·今日结果」窗口。
-5) 最后只回复我：正文原文＋日报路径。
-红线：聊天原文、日报、画像只留在本机，不上传、不进任何仓库；不输出 cookie 或 token。
+python "<SKILL目录>\scripts\powanjuan.py" print-daily-prompt --root "<数据目录>" --date <日期> --zip "<zip路径>"
 ```
+
+执行卡会写明：先完整读 `<SKILL目录>\SKILL.md`、`<SKILL目录>\references\coach-writing-standard.md` 和 `references/gold/`；今天的 zip 与数据根目录；步骤是 `run-daily` 去重抽取 → 按写法标准只改日报「今日摘要」（先亮判断，结尾一个「小动作」）→ `finish-daily`（最多 3 轮；仍不过加 `--give-up` 弹窗）→ 成果落到 `daily/`、`memory/extracts/`、`archive/`、`notes/`。
+
+人的触发口令仍可以是「破万卷：这是今天的聊天记录」。没有新内容可略过。
 
 说明：
 - 弹窗由 `finish-daily` 在 Windows 上后台拉起 `show-result.ps1`，不会卡住 CLI。
 - 质量门槛和 Grok Bot、Workbuddy 是同一个 `validate-daily --strict`，所以三家写出来的格式一样。
+- 多模态规则已写在 Skill 里（看图不只做 OCR；无字幕视频用本机 SenseVoice-Small 转写；没读到的条目如实写进「今日材料」），不必每次手工补充。

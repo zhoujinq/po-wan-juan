@@ -1,8 +1,12 @@
-﻿# 破万卷 v1.1.0 · 每日 22:00 投喂提醒（当前用户，无需管理员）
-# 安装/更新会把本脚本复制到数据目录 runtime\daily-reminder.ps1，计划任务指向该副本。
+﻿# 破万卷 v1.2.0 · 每日 22:00 投喂提醒（当前用户，无需管理员）
+# 安装/更新会把本脚本与执行卡模板复制到数据目录 runtime\，计划任务指向该副本。
+# 点确定后复制到剪贴板的是完整「今日执行卡」（不是两行短句），可供没有前后文的新对话使用。
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
 param(
     [string]$DataRoot,
+    [string]$SkillDir,
+    [string]$Date,
+    [string]$Zip,
     [ValidatePattern('^([01]\d|2[0-3]):[0-5]\d$')]
     [string]$Time = '22:00',
     [int]$Port = 9222,
@@ -10,25 +14,136 @@ param(
     [switch]$PrintPrompt,
     [switch]$PrintMessage,
     [switch]$PortCheckOnly,
+    [switch]$AutoZip,
+    [switch]$NoAutoZip,
     [switch]$Uninstall,
     [switch]$Version
 )
 
 $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
-$ScriptVersion = '1.1.0'
+$ScriptVersion = '1.2.0'
+$PlaceholderSkill = '<SKILL目录>'
+$PlaceholderRoot = '<数据目录>'
+$PlaceholderZip = '<请附上今天的微信聊天导出 zip>'
 
 if ($Version) {
     Write-Output "破万卷提醒脚本 v$ScriptVersion"
     exit 0
 }
 
-function Get-FeedPrompt {
-    # 每日投喂提示词（两行，无本机路径）：第一行口令，第二行说明附上当天微信导出 zip；没有新内容可略过。
-    return @"
-破万卷：这是今天的聊天记录
-（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）
-"@
+function Get-TodayDateString {
+    if ($Date) { return $Date }
+    return (Get-Date).ToString('yyyy-MM-dd')
+}
+
+function Get-ContextPath {
+    if ($DataRoot) {
+        $root = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($DataRoot)
+        return (Join-Path (Join-Path $root 'runtime') 'reminder-context.json')
+    }
+    $scriptDir = Split-Path -Parent $PSCommandPath
+    return (Join-Path $scriptDir 'reminder-context.json')
+}
+
+function Get-ReminderContext {
+    $path = Get-ContextPath
+    if (Test-Path -LiteralPath $path) {
+        try {
+            return (Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json)
+        }
+        catch {
+            return $null
+        }
+    }
+    return $null
+}
+
+function Resolve-SkillDirectory {
+    if ($SkillDir) {
+        return $PSCmdlet.GetUnresolvedProviderPathFromPSPath($SkillDir)
+    }
+    $ctx = Get-ReminderContext
+    if ($ctx -and $ctx.skill_dir) { return [string]$ctx.skill_dir }
+    $scriptDir = Split-Path -Parent $PSCommandPath
+    $parent = Split-Path -Parent $scriptDir
+    $skillMd = Join-Path $parent 'SKILL.md'
+    # 仅当脚本仍在 po-wan-juan\scripts\ 下时才推断；runtime 副本不把数据目录误当成 Skill 目录。
+    if ((Test-Path -LiteralPath $skillMd) -and ((Split-Path -Leaf $scriptDir) -eq 'scripts')) {
+        return $parent
+    }
+    return $null
+}
+
+function Get-TemplateText {
+    $candidates = @()
+    $resolvedSkill = Resolve-SkillDirectory
+    if ($resolvedSkill) {
+        $candidates += (Join-Path (Join-Path $resolvedSkill 'references') 'daily-run-prompt.md')
+    }
+    $scriptDir = Split-Path -Parent $PSCommandPath
+    $candidates += (Join-Path (Split-Path -Parent $scriptDir) 'references\daily-run-prompt.md')
+    $candidates += (Join-Path $scriptDir 'daily-run-prompt.md')
+    if ($DataRoot) {
+        $root = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($DataRoot)
+        $candidates += (Join-Path (Join-Path $root 'runtime') 'daily-run-prompt.md')
+    }
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path -LiteralPath $path)) {
+            return (Get-Content -LiteralPath $path -Raw -Encoding UTF8)
+        }
+    }
+    throw '找不到每日执行卡模板 references/daily-run-prompt.md。请升级到破万卷 v1.2.0。'
+}
+
+function Find-TodayWeChatZip([string]$day) {
+    $stamp = [datetime]::ParseExact($day, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture).ToString('yyyyMMdd')
+    $bases = @()
+    if ($env:LOCALAPPDATA) { $bases += $env:LOCALAPPDATA }
+    if ($env:USERPROFILE) { $bases += (Join-Path $env:USERPROFILE 'AppData\Local') }
+    $hits = @()
+    foreach ($base in ($bases | Select-Object -Unique)) {
+        $pattern = Join-Path $base "WeChatBridge\Inbox\Ready\*\files\聊天记录_$stamp*.zip"
+        $hits += @(Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue)
+    }
+    if (-not $hits -or $hits.Count -eq 0) { return $null }
+    return ($hits | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+}
+
+function Should-AutoFindZip {
+    if ($NoAutoZip) { return $false }
+    if ($Zip) { return $false }
+    if ($AutoZip) { return $true }
+    if ($ShowReminder) { return $true }
+    if ($DataRoot -and -not $PrintPrompt) { return $true }
+    # -PrintPrompt 且给了 -DataRoot 时也自动填 zip，方便本机生成可粘贴执行卡。
+    if ($DataRoot) { return $true }
+    return $false
+}
+
+function Get-DailyRunCard {
+    $template = Get-TemplateText
+    $day = Get-TodayDateString
+    $resolvedSkill = Resolve-SkillDirectory
+    $skillValue = $PlaceholderSkill
+    # PrintPrompt 未给 -SkillDir / -DataRoot 时保持占位符，避免把本机路径写进通用提示词。
+    if ($resolvedSkill -and ($SkillDir -or $DataRoot -or $ShowReminder)) {
+        $skillValue = $resolvedSkill
+    }
+    $rootValue = $PlaceholderRoot
+    if ($DataRoot) {
+        $rootValue = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($DataRoot)
+    }
+    $zipValue = $PlaceholderZip
+    if ($Zip) {
+        $zipValue = $Zip.Trim().Trim('"').Trim("'")
+    }
+    elseif (Should-AutoFindZip) {
+        $found = Find-TodayWeChatZip $day
+        if ($found) { $zipValue = $found }
+    }
+    $card = $template.Replace('{{SKILL_DIR}}', $skillValue).Replace('{{DATA_ROOT}}', $rootValue).Replace('{{DATE}}', $day).Replace('{{ZIP_PATH}}', $zipValue)
+    return ($card.TrimEnd() + "`n")
 }
 
 function Test-EdgeDebugPort([int]$p) {
@@ -42,41 +157,102 @@ function Test-EdgeDebugPort([int]$p) {
     }
 }
 
-function Get-ReminderMessage([bool]$portAvailable) {
-    # 第一个（也是唯一的）弹窗：把投喂提示词原文放最前，后附操作说明；不再弹出「已复制」第二窗。
-    $prompt = (Get-FeedPrompt).TrimEnd()
-    $message = $prompt + "`n`n点确定后复制到剪贴板，打开 Agent 粘贴即可；也可直接把 zip 路径贴给 Agent。没有新内容可点取消。"
+function Get-ReminderPrefix([bool]$portAvailable) {
+    $prefix = "点确定后，把下面这份完整执行卡复制到剪贴板，粘贴给任意 Agent 即可（即使是没有前后文的新对话）。也可以直接把今天的 zip 交给已经装了破万卷 Skill 的 Agent。没有新内容可点取消。"
     if (-not $portAvailable) {
-        $message += "`n`n【B站字幕降级】今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）。开启方法：先在 edge://settings/system 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 po-wan-juan\scripts\edge-debug-helper.cmd 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。"
+        $prefix += "`n`n【B站字幕降级】今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）。开启方法：先在 edge://settings/system 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 po-wan-juan\scripts\edge-debug-helper.cmd 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。"
     }
-    return $message
+    return $prefix
+}
+
+function Get-ReminderMessage([bool]$portAvailable) {
+    $prefix = Get-ReminderPrefix $portAvailable
+    $card = (Get-DailyRunCard).TrimEnd()
+    return $prefix + "`n`n" + $card + "`n"
 }
 
 function Show-NativeReminder {
     Add-Type -AssemblyName System.Windows.Forms
-    $prompt = Get-FeedPrompt
+    Add-Type -AssemblyName System.Drawing
+    [System.Windows.Forms.Application]::EnableVisualStyles()
     $portAvailable = Test-EdgeDebugPort $Port
-    $message = Get-ReminderMessage $portAvailable
-    $choice = [System.Windows.Forms.MessageBox]::Show(
-        $message,
-        '破万卷 · 今日投喂',
-        [System.Windows.Forms.MessageBoxButtons]::OKCancel,
-        [System.Windows.Forms.MessageBoxIcon]::Information
-    )
+    $card = (Get-DailyRunCard).TrimEnd()
+    $prefix = Get-ReminderPrefix $portAvailable
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = '破万卷 · 今日投喂'
+    $form.Width = 780
+    $form.Height = 720
+    $form.StartPosition = 'CenterScreen'
+    $form.MinimumSize = New-Object System.Drawing.Size(560, 480)
+    $form.TopMost = $true
+    $form.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9)
+
+    $layout = New-Object System.Windows.Forms.TableLayoutPanel
+    $layout.Dock = 'Fill'
+    $layout.RowCount = 3
+    $layout.ColumnCount = 1
+    $layout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize))) | Out-Null
+    $layout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100))) | Out-Null
+    $layout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize))) | Out-Null
+
+    $label = New-Object System.Windows.Forms.Label
+    $label.AutoSize = $true
+    $label.MaximumSize = New-Object System.Drawing.Size(740, 0)
+    $label.Padding = New-Object System.Windows.Forms.Padding(12, 10, 12, 8)
+    $label.Text = $prefix
+
+    $box = New-Object System.Windows.Forms.TextBox
+    $box.Multiline = $true
+    $box.ReadOnly = $true
+    $box.ScrollBars = 'Both'
+    $box.WordWrap = $true
+    $box.Dock = 'Fill'
+    $box.Font = New-Object System.Drawing.Font('Consolas', 9)
+    $box.Text = $card
+    $box.HideSelection = $false
+    $box.Margin = New-Object System.Windows.Forms.Padding(12, 0, 12, 0)
+
+    $panel = New-Object System.Windows.Forms.FlowLayoutPanel
+    $panel.Dock = 'Fill'
+    $panel.FlowDirection = 'RightToLeft'
+    $panel.Padding = New-Object System.Windows.Forms.Padding(8, 8, 8, 8)
+    $panel.AutoSize = $true
+    $panel.WrapContents = $false
+
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = '确定（复制执行卡）'
+    $ok.AutoSize = $true
+    $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $cancel = New-Object System.Windows.Forms.Button
+    $cancel.Text = '取消'
+    $cancel.AutoSize = $true
+    $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $panel.Controls.Add($ok)
+    $panel.Controls.Add($cancel)
+
+    $layout.Controls.Add($label, 0, 0)
+    $layout.Controls.Add($box, 0, 1)
+    $layout.Controls.Add($panel, 0, 2)
+    $form.Controls.Add($layout)
+    $form.AcceptButton = $ok
+    $form.CancelButton = $cancel
+
+    $choice = $form.ShowDialog()
     if ($choice -eq [System.Windows.Forms.DialogResult]::OK) {
         try {
-            [System.Windows.Forms.Clipboard]::SetText($prompt.TrimEnd())
+            [System.Windows.Forms.Clipboard]::SetText($card)
         }
         catch {
-            # 剪贴板失败也不再弹第二窗：提示词已显示在第一个弹窗里，可手动复制。
+            # 剪贴板失败也不再弹第二窗：执行卡已显示在窗口里，可手动复制。
         }
     }
 }
 
 if ($PrintPrompt) {
-    # 只打印投喂提示词：不弹窗、不创建计划任务，也不创建任何目录；提示词不含本机路径。
+    # 只打印完整执行卡：不弹窗、不创建计划任务，也不创建任何目录。
     [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
-    Write-Output (Get-FeedPrompt)
+    Write-Output (Get-DailyRunCard).TrimEnd()
     exit 0
 }
 
@@ -89,7 +265,7 @@ if ($PortCheckOnly) {
 }
 
 if ($PrintMessage) {
-    # 只打印提醒文案（含端口降级提示）：不弹窗、不创建计划任务，供测试与排障。
+    # 只打印提醒文案（含端口降级提示与完整执行卡）：不弹窗、不创建计划任务，供测试与排障。
     [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
     $available = Test-EdgeDebugPort $Port
     Write-Output (Get-ReminderMessage $available)
@@ -109,7 +285,7 @@ if ($Uninstall) {
             Write-Output "已移除任务：$TaskName。个人数据未删除。"
         }
         else {
-            Write-Output "任务不存在：$TaskName。个人数据未改动。"
+            Write-Output "任务不存在：$TaskName。个人数据未删除。"
         }
     }
     exit 0
@@ -125,6 +301,8 @@ if (-not $IsWindows -and $PSVersionTable.PSEdition -eq 'Core') {
 $resolvedRoot = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($DataRoot)
 $runtimeDir = Join-Path $resolvedRoot 'runtime'
 $runtimeScript = Join-Path $runtimeDir 'daily-reminder.ps1'
+$runtimeTemplate = Join-Path $runtimeDir 'daily-run-prompt.md'
+$runtimeContext = Join-Path $runtimeDir 'reminder-context.json'
 $engine = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $actionArguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -ShowReminder -DataRoot "{1}"' -f $runtimeScript, $resolvedRoot
 $at = [datetime]::ParseExact($Time, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture)
@@ -132,6 +310,27 @@ $at = [datetime]::ParseExact($Time, 'HH:mm', [Globalization.CultureInfo]::Invari
 if ($PSCmdlet.ShouldProcess($TaskName, "创建或更新每天 $Time 的当前用户提醒")) {
     New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
     Copy-Item -LiteralPath $PSCommandPath -Destination $runtimeScript -Force
+
+    $templateSource = $null
+    $installSkill = Resolve-SkillDirectory
+    if ($installSkill) {
+        $candidate = Join-Path (Join-Path $installSkill 'references') 'daily-run-prompt.md'
+        if (Test-Path -LiteralPath $candidate) { $templateSource = $candidate }
+    }
+    if (-not $templateSource) {
+        $sibling = Join-Path (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) 'references\daily-run-prompt.md'
+        if (Test-Path -LiteralPath $sibling) { $templateSource = $sibling }
+    }
+    if ($templateSource) {
+        Copy-Item -LiteralPath $templateSource -Destination $runtimeTemplate -Force
+    }
+
+    $context = @{
+        version   = $ScriptVersion
+        skill_dir = $installSkill
+        data_root = $resolvedRoot
+    }
+    $context | ConvertTo-Json | Set-Content -LiteralPath $runtimeContext -Encoding UTF8
 
     $action = New-ScheduledTaskAction -Execute $engine -Argument $actionArguments
     $trigger = New-ScheduledTaskTrigger -Daily -At $at

@@ -17,7 +17,14 @@ POWERSHELL = (
 
 REQUIRED_PHRASES = [
     "破万卷：这是今天的聊天记录",
+    "今日执行卡",
+    "SKILL.md",
+    "coach-writing-standard.md",
+    "run-daily",
+    "finish-daily",
+    "小动作",
     "zip",
+    "不上传",
 ]
 RETIRED_PHRASES = [
     "关联我的目标与评测集",
@@ -30,63 +37,64 @@ RETIRED_PHRASES = [
     "知识地图",
     "地图未就绪",
     "与你何干",
-    "\\inbox\\",
-    "\\daily\\",
-    "\\memory\\",
-    "\\archive\\",
     "请使用破万卷处理我今天的每日投喂",
 ]
 
 
 @unittest.skipUnless(os.name == "nt" and POWERSHELL.is_file(), "需要 Windows PowerShell 5.1")
 class ReminderPromptTests(unittest.TestCase):
-    def test_prompt_is_exact_two_line_feed_without_side_effects(self):
-        with tempfile.TemporaryDirectory(prefix="pwj-reminder-") as temp:
-            data_root = Path(temp) / "虚构 数据"
-            completed = subprocess.run(
-                [
-                    str(POWERSHELL),
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    str(SCRIPT),
-                    "-PrintPrompt",
-                    "-DataRoot",
-                    str(data_root),
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=90,
-            )
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            for phrase in REQUIRED_PHRASES:
-                self.assertIn(phrase, completed.stdout)
-            for phrase in RETIRED_PHRASES:
-                self.assertNotIn(phrase, completed.stdout)
-            # 提示词是固定两行＋zip 说明，不写死本机路径；不弹窗、不建任务、不创建数据目录。
-            exact = (
-                "破万卷：这是今天的聊天记录\n"
-                "（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）"
-            )
-            self.assertEqual(completed.stdout.strip(), exact)
-            self.assertIn("请附上今天的微信聊天导出 zip", completed.stdout)
-            self.assertIn("没有新内容可以直接略过", completed.stdout)
-            self.assertNotIn(str(data_root), completed.stdout)
-            self.assertFalse(data_root.exists())
-
-    def test_default_time_and_task_name_are_unchanged(self):
-        text = SCRIPT.read_text(encoding="utf-8-sig")
-        self.assertIn("[string]$Time = '22:00'", text)
-        self.assertIn("$TaskName = '破万卷-每日投喂提醒'", text)
-
     def _run(self, *args):
         return subprocess.run(
             [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", str(SCRIPT), *args],
             capture_output=True, text=True, encoding="utf-8", timeout=90,
         )
+
+    def _assert_run_card(self, text):
+        for phrase in REQUIRED_PHRASES:
+            self.assertIn(phrase, text)
+        self.assertIn("daily", text)
+        self.assertIn("extracts", text)
+        self.assertIn("give-up", text)
+        for phrase in RETIRED_PHRASES:
+            self.assertNotIn(phrase, text)
+
+    def test_prompt_is_complete_run_card_with_placeholders(self):
+        with tempfile.TemporaryDirectory(prefix="pwj-reminder-") as temp:
+            data_root = Path(temp) / "虚构 数据"
+            completed = self._run("-PrintPrompt")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self._assert_run_card(completed.stdout)
+            self.assertIn("<SKILL目录>", completed.stdout)
+            self.assertIn("<数据目录>", completed.stdout)
+            self.assertIn("<请附上今天的微信聊天导出 zip>", completed.stdout)
+            self.assertNotIn(str(data_root), completed.stdout)
+            self.assertFalse(data_root.exists())
+            self.assertNotIn("C:\\Users\\", completed.stdout)
+
+    def test_prompt_with_paths_fills_root_and_does_not_create_it(self):
+        with tempfile.TemporaryDirectory(prefix="pwj-reminder-") as temp:
+            data_root = Path(temp) / "虚构 数据"
+            skill_dir = ROOT / "po-wan-juan"
+            completed = self._run(
+                "-PrintPrompt",
+                "-DataRoot", str(data_root),
+                "-SkillDir", str(skill_dir),
+                "-Date", "2026-12-04",
+                "-NoAutoZip",
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self._assert_run_card(completed.stdout)
+            self.assertIn(str(data_root), completed.stdout)
+            self.assertIn(str(skill_dir), completed.stdout)
+            self.assertIn("2026-12-04", completed.stdout)
+            self.assertFalse(data_root.exists())
+
+    def test_default_time_and_task_name_are_unchanged(self):
+        text = SCRIPT.read_text(encoding="utf-8-sig")
+        self.assertIn("[string]$Time = '22:00'", text)
+        self.assertIn("$TaskName = '破万卷-每日投喂提醒'", text)
+        self.assertIn("$ScriptVersion = '1.2.0'", text)
 
     def test_port_check_only_outputs_json_without_side_effects(self):
         with socket.socket() as sock:
@@ -102,10 +110,9 @@ class ReminderPromptTests(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        completed = self._run("-PrintMessage", "-Port", str(port))
+        completed = self._run("-PrintMessage", "-Port", str(port), "-NoAutoZip")
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("今天 B站 CC 因 Edge 未开调试端口而降级", completed.stdout)
-        # 第5轮 t53u 新措辞：先关启动增强/后台两项，再双击 .cmd 输 Y；路径为 skill 相对写法
         self.assertIn("edge://settings/system", completed.stdout)
         self.assertIn("启动增强", completed.stdout)
         self.assertIn("关闭 Edge 后继续运行后台扩展和应用", completed.stdout)
@@ -114,12 +121,12 @@ class ReminderPromptTests(unittest.TestCase):
         self.assertIn("会重启 Edge，标签可恢复", completed.stdout)
         self.assertIn("其余流程照常", completed.stdout)
         self.assertIn("破万卷：这是今天的聊天记录", completed.stdout)
+        self.assertIn("今日执行卡", completed.stdout)
         self.assertIn("请附上今天的微信聊天导出 zip", completed.stdout)
-        self.assertIn("没有新内容可以直接略过", completed.stdout)
-        self.assertIn("点确定后复制到剪贴板", completed.stdout)
+        self.assertIn("点确定后", completed.stdout)
+        self.assertIn("复制到剪贴板", completed.stdout)
         self.assertNotIn("今晚的记录，不必都由你读", completed.stdout)
         self.assertNotIn("投喂提示词已复制", completed.stdout)
-        # 不写个人绝对路径进文案
         self.assertNotIn("C:\\Users\\", completed.stdout)
 
     def test_print_message_no_degrade_when_port_open(self):
@@ -137,27 +144,27 @@ class ReminderPromptTests(unittest.TestCase):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            completed = self._run("-PrintMessage", "-Port", str(server.server_address[1]))
+            completed = self._run("-PrintMessage", "-Port", str(server.server_address[1]), "-NoAutoZip")
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertNotIn("【B站字幕降级】", completed.stdout)
-            # 主文案为两行投喂提示词，与端口无关，始终在场
             self.assertIn("破万卷：这是今天的聊天记录", completed.stdout)
-            self.assertIn("请附上今天的微信聊天导出 zip", completed.stdout)
-            self.assertIn("点确定后复制到剪贴板", completed.stdout)
+            self.assertIn("今日执行卡", completed.stdout)
+            self.assertIn("点确定后", completed.stdout)
+            self.assertIn("复制到剪贴板", completed.stdout)
             self.assertNotIn("今晚的记录，不必都由你读", completed.stdout)
         finally:
             server.shutdown()
             server.server_close()
 
-    def test_script_has_only_one_reminder_messagebox(self):
+    def test_script_has_single_reminder_dialog(self):
         text = SCRIPT.read_text(encoding="utf-8-sig")
-        self.assertEqual(text.count("[System.Windows.Forms.MessageBox]::Show"), 1)
+        self.assertEqual(text.count("[System.Windows.Forms.MessageBox]::Show"), 0)
+        self.assertIn("ShowDialog", text)
         self.assertNotIn("投喂提示词已复制", text)
         self.assertNotIn("剪贴板暂时不可用", text)
         self.assertNotIn("今晚的记录，不必都由你读", text)
-        self.assertIn("（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）", text)
-
-
+        self.assertIn("今日执行卡", text)
+        self.assertIn("daily-run-prompt.md", text)
 
 
 if __name__ == "__main__":

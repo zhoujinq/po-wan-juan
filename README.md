@@ -2,23 +2,30 @@
 
 **定位一句话：个人认知教练，不是新闻摘要。** 一个可安装的个人阅读分身 Skill：每天把你投喂的微信聊天导出 zip 消化掉——**先去重（批内＋跨天）→ 按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR）→ 合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是标题清单）**，一天约 100 条在 30–60 分钟内完成。完整抽取与消化知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结（这一周认知上的变化），并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
 
-**公开演示 v1.1.0**：https://zhoujinq.github.io/po-wan-juan/  
+**公开演示 v1.2.0**：https://zhoujinq.github.io/po-wan-juan/  
 **Skill 目录**：[`po-wan-juan/`](po-wan-juan/) · **安装与启动**：[`docs/安装与启动.md`](docs/安装与启动.md)
 
-> 公开网站只是介绍与虚构演示，不处理真实记录。你的聊天、档案、评测集和知识库只保存在仓库之外的本地数据目录，不应上传到这个仓库。预览页为 v1.0.0 起的每日循环形态（一行投喂、≤400 字日摘、每周亲读、健壮流水线与自检）。
+> 公开网站只是介绍与虚构演示，不处理真实记录。你的聊天、档案、评测集和知识库只保存在仓库之外的本地数据目录，不应上传到这个仓库。预览页为 v1.2.0 的每日循环形态（完整执行卡、≤400 字日摘、每周亲读、健壮流水线与自检）。
 
-## v1.1.0 跨 Agent 快速上手（Grok Bot / 豆包工作 / Workbuddy / 任何 Agent）
+## v1.2.0 跨 Agent 快速上手（Grok Bot / 豆包工作 / Workbuddy / 任何 Agent）
 
-不管在哪个 Agent 里用，**你每天做的事都一样**：发「破万卷：这是今天的聊天记录」，附上当天的微信聊天导出 zip（或文本）。Agent 会写日报、按同一个标准硬性验收、存档并做消息级去重，最后弹一次系统窗「破万卷·今日结果」（耗时、分析时间范围、各类计数、日报路径）。格式和质量不因 Agent 不同而变。
+不管在哪个 Agent 里用，**你每天做的事都一样**：附上当天的微信聊天导出 zip，或把 22:00 弹窗复制的完整「今日执行卡」贴进新对话。不必记住长交接词。人的触发口令仍可以是「破万卷：这是今天的聊天记录」。Agent 会写日报、按同一个标准硬性验收、存档并做消息级去重，最后弹一次系统窗「破万卷·今日结果」。格式和质量不因 Agent 不同而变。
 
 | Agent | 怎么接 |
 |---|---|
-| **Grok Bot** | 把发布页的 `po-wan-juan-skill-v1.1.0.zip` 发给它，说“装成我的破万卷 skill，数据目录用 <你的目录>”。详见 [`adapters/grok-bot.md`](po-wan-juan/adapters/grok-bot.md) |
-| **豆包工作 CLI** | 每天把 [`adapters/doubao-work.md`](po-wan-juan/adapters/doubao-work.md) 里的交接提示词贴进去（填好 zip 路径和日期） |
+| **Grok Bot** | 把发布页的 `po-wan-juan-skill-v1.2.0.zip` 发给它，说“装成我的破万卷 skill，数据目录用 <你的目录>”。详见 [`adapters/grok-bot.md`](po-wan-juan/adapters/grok-bot.md) |
+| **豆包工作 CLI** | 每天把 22:00 弹窗复制的完整执行卡贴进去（或运行 `print-daily-prompt` 生成）。详见 [`adapters/doubao-work.md`](po-wan-juan/adapters/doubao-work.md) |
 | **Workbuddy** | 把 [`adapters/generic-agent.md`](po-wan-juan/adapters/generic-agent.md) 的提示词放进自定义指令，见 [`adapters/workbuddy.md`](po-wan-juan/adapters/workbuddy.md) |
 | **其他 Agent** | 同上，用 `generic-agent.md`（需要能读文件、跑 Python 3.10+） |
 
+生成给 Agent 的完整执行卡（推荐每天用这一份，而不是手写交接词）：
+
+```bash
+python po-wan-juan/scripts/powanjuan.py print-daily-prompt --root "<数据目录>" --date YYYY-MM-DD --zip "<今天的zip>"
+```
+
 所有 Agent 都走同一条命令链：
+
 
 ```bash
 python po-wan-juan/scripts/powanjuan.py run-daily    --root "<数据目录>" --zip "<今天的zip>" --date YYYY-MM-DD
@@ -26,12 +33,12 @@ python po-wan-juan/scripts/powanjuan.py run-daily    --root "<数据目录>" --z
 python po-wan-juan/scripts/powanjuan.py finish-daily --root "<数据目录>" --date YYYY-MM-DD --agent-seconds <秒>
 ```
 
-`finish-daily` 先跑 `validate-daily --strict`，不过就不弹窗、返回 `violations` 让 Agent 改写（最多 3 轮）。写法标准见 [`references/coach-writing-standard.md`](po-wan-juan/references/coach-writing-standard.md)；三份虚构金标准在 [`references/gold/`](po-wan-juan/references/gold/)，四份必须判不合格的反例在 [`references/counter/`](po-wan-juan/references/counter/)。
+`finish-daily` 先跑 `validate-daily --strict`，不过就返回 `violations` 让 Agent 改写（最多 3 轮，默认不弹窗）；3 轮仍不过时加 `--give-up` 弹失败窗告知卡在哪条规则。写法标准见 [`references/coach-writing-standard.md`](po-wan-juan/references/coach-writing-standard.md)；三份虚构金标准在 [`references/gold/`](po-wan-juan/references/gold/)，四份必须判不合格的反例在 [`references/counter/`](po-wan-juan/references/counter/)。
 
 ## 它做什么
 
 - **选择加入**：装上不会自动跑。你明确说「启动每天破万卷」才进入每日循环；说「停止每天破万卷」即退出，数据不删除。
-- **每天 22:00 提醒投喂**：每晚只弹一次窗，提示词为「破万卷：这是今天的聊天记录」＋「（请附上今天的微信聊天导出 zip；没有新内容可以直接略过。）」（提醒须你确认后安装）。
+- **每天 22:00 提醒投喂**：每晚只弹一次窗，点确定后把完整「今日执行卡」复制到剪贴板（已尽量填入 Skill 目录、数据目录、日期和当天 zip）。你只需附上 zip，不必记住长交接词（提醒须你确认后安装）。
 - **硬性去重**：同一链接、同一段文字、同一附件只算一条；跨天重复同样跳过，去重清单可核验。
 - **固定流水线**：先去重 → 按载体分给 5–10 个并行子 Agent → 每条只做轻量抽取（公众号纯文/图文/纯图与贴图识图 OCR/视觉；视频号、Bilibili CC 字幕或等价途径、其他视频拉字幕看关键帧）→ 合并一步写日摘。一天约 100 条硬指标 30–60 分钟，不串行精修、交卷后不空转。
 - **中间产出只有四类**：原始投喂归档（每天 zip 的当天专用本地文件夹，永不进公开仓库）、逐条机器可读抽取（`memory/extracts/`）、每日 400 字日摘、每周 1000 字周总结。人类可见层只有日摘与周总结；抽取与证据进 `memory/`、`inbox/`、`archive/`、`notes/`，供你查阅，不主动推送。
@@ -67,6 +74,7 @@ python po-wan-juan/scripts/powanjuan.py ingest --root "<数据目录>" --date 20
 python po-wan-juan/scripts/powanjuan.py dedupe-items --file "<条目清单.jsonl>" --root "<数据目录>" --commit
 python po-wan-juan/scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<投喂.zip>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py validate-daily --strict --file "<数据目录>/daily/2026-11-28.md"
+python po-wan-juan/scripts/powanjuan.py print-daily-prompt --root "<数据目录>" --date 2026-11-28
 python po-wan-juan/scripts/powanjuan.py finish-daily --root "<数据目录>" --date 2026-11-28 --agent-seconds 1500
 python po-wan-juan/scripts/powanjuan.py coach-profile --root "<数据目录>"
 python po-wan-juan/scripts/powanjuan.py week --date 2026-11-28 --root "<数据目录>"
@@ -87,7 +95,7 @@ python po-wan-juan/scripts/powanjuan.py stop-daily --root "<数据目录>"
 - `week`：ISO 周标签与边界；输出附 `writing_brief`（第6轮周报写法规则要点＋画像文件路径，不含画像内容）。
 - `daily-summary`（第5轮起）：写 `state/summary-<date>.json` 结果摘要——脚本耗时、可选 `--agent-seconds` 端到端耗时、本次新消息时间范围（全重复为 null）、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径、`body_status`（第6轮：正文占位/缺失/空白为 placeholder，已撰写为 final）；只统计 message_time 落在新范围内的条目，遗留计入 `excluded_stale`。配合 `scripts/show-result.ps1` 弹「破万卷·今日结果」窗（点确定打开完整日报；占位时加一行「正文待 Agent 撰写」；`-PrintMessage` 只打印不弹窗）；`run-daily --notify` 自动完成这两步（默认关闭）。
 
-Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有使用者明确确认后才安装；`-ShowReminder` 预览弹窗，`-PrintPrompt` 只打印投喂提示词，`-PortCheckOnly` 只输出调试端口探测 JSON，`-PrintMessage` 打印完整提醒文案，`-Uninstall` 移除提醒且不删除个人数据。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时提醒文案明示「今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）」，并给开启方法——先在 `edge://settings/system` 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 `po-wan-juan\scripts\edge-debug-helper.cmd` 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。主文案同时提醒「也可以直接把 zip 的路径贴给 Agent」。
+Windows 提醒脚本位于 `po-wan-juan/scripts/windows-reminder.ps1`。只有使用者明确确认后才安装；`-ShowReminder` 预览弹窗，`-PrintPrompt` 只打印完整执行卡，`-PortCheckOnly` 只输出调试端口探测 JSON，`-PrintMessage` 打印完整提醒文案，`-Uninstall` 移除提醒且不删除个人数据。弹窗前自动探测主 Edge 调试端口（默认 9222）：不可用时提醒文案明示「今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）」，并给开启方法——先在 `edge://settings/system` 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 `po-wan-juan\scripts\edge-debug-helper.cmd` 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。主文案同时提醒「也可以直接把 zip 的路径贴给 Agent」。
 
 ## B站字幕：登录说明与排障（v1.0.0，方案B默认）
 
@@ -188,13 +196,13 @@ python -m unittest discover -s tests -v
 
 ```text
 .
-├── index.html                 # GitHub Pages 公开入口（v1.1.0）；无后端、无外部运行依赖
+├── index.html                 # GitHub Pages 公开入口（v1.2.0）；无后端、无外部运行依赖
 ├── 破万卷.html                # 初始介绍页原稿，保留作历史记录
 ├── po-wan-juan/               # 可安装的完整 Skill
 │   ├── SKILL.md               # 产品主路径：选择加入 → zip 投喂 → 去重 → 消化 → 日摘/记忆/档案
 │   ├── README.md              # 包内安装与启动速览
 │   ├── references/            # 每日循环契约、写法标准、虚构金标准/反例、分载体抽取流程、数据模板、评分方法
-│   ├── adapters/              # v1.1.0：Grok Bot / 豆包工作 / Workbuddy / 通用 Agent 接入说明
+│   ├── adapters/              # v1.1.0 起：Grok Bot / 豆包工作 / Workbuddy / 通用 Agent 接入说明（v1.2.0 起指向生成的执行卡）
 │   └── scripts/               # 本地数据工具与 Windows 提醒脚本
 ├── examples/                  # 虚构投喂 zip 与虚构日摘（可复现生成）
 ├── tools/                     # Skill 安装 zip 打包脚本

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""破万卷 v1.1.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检与输出校验工具。"""
+"""破万卷 v1.2.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
 import argparse
+import glob
 import contextlib
 import hashlib
 import importlib.util
@@ -25,12 +26,134 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_BUDGET_SECONDS = 1800
 DEFAULT_ITEM_TIMEOUT = 90
+
+# v1.2.0：每日执行卡。模板是单一信源的「给 Agent 的完整提示词」，占位符运行时填入。
+RUN_CARD_TEMPLATE = SKILL_DIR / "references" / "daily-run-prompt.md"
+PLACEHOLDER_SKILL_DIR = "<SKILL目录>"
+PLACEHOLDER_DATA_ROOT = "<数据目录>"
+PLACEHOLDER_ZIP = "<请附上今天的微信聊天导出 zip>"
+WECHAT_ZIP_GLOB = "WeChatBridge/Inbox/Ready/*/files/聊天记录_{stamp}*.zip"
+
+
+def find_today_wechat_zip(day: date, environ: dict | None = None) -> Path | None:
+    """在本机 WeChatBridge 收件箱里找当天最新的导出 zip；找不到就返回 None。"""
+    env = os.environ if environ is None else environ
+    stamp = day.strftime("%Y%m%d")
+    bases = []
+    local = env.get("LOCALAPPDATA") or env.get("XDG_DATA_HOME")
+    if local:
+        bases.append(Path(local))
+    home = env.get("USERPROFILE") or env.get("HOME")
+    if home:
+        bases.append(Path(home) / "AppData" / "Local")
+    seen: set[Path] = set()
+    hits: list[Path] = []
+    for base in bases:
+        try:
+            resolved = base.resolve()
+        except OSError:
+            resolved = base
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        pattern = str(resolved / WECHAT_ZIP_GLOB.format(stamp=stamp))
+        hits.extend(Path(p) for p in glob.glob(pattern))
+    files = [path for path in hits if path.is_file()]
+    if not files:
+        return None
+    files.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    return files[0]
+
+
+def load_run_card_template(skill_dir: Path | None = None) -> str:
+    directory = Path(skill_dir) if skill_dir is not None else SKILL_DIR
+    path = directory / "references" / "daily-run-prompt.md"
+    if not path.is_file():
+        path = RUN_CARD_TEMPLATE
+    if not path.is_file():
+        raise FileNotFoundError(f"找不到每日执行卡模板：{path}")
+    return path.read_text(encoding="utf-8")
+
+
+def render_daily_run_card(
+    skill_dir: str | Path | None = None,
+    data_root: str | Path | None = None,
+    day: date | str | None = None,
+    zip_path: str | Path | None = None,
+    auto_zip: bool = False,
+    environ: dict | None = None,
+) -> str:
+    """用模板生成完整执行卡。未提供的路径保留占位符，不编造本机目录。"""
+    filled_skill = str(Path(skill_dir)) if skill_dir else PLACEHOLDER_SKILL_DIR
+    filled_root = str(Path(data_root)) if data_root else PLACEHOLDER_DATA_ROOT
+    if isinstance(day, date):
+        filled_day = day.isoformat()
+        day_obj = day
+    elif day:
+        filled_day = str(day)
+        day_obj = date.fromisoformat(str(day))
+    else:
+        root_for_tz = Path(data_root) if data_root else None
+        day_obj = parse_day(None, root_for_tz)
+        filled_day = day_obj.isoformat()
+    filled_zip = PLACEHOLDER_ZIP
+    if zip_path:
+        filled_zip = str(Path(str(zip_path).strip().strip('"').strip("'")))
+    elif auto_zip:
+        found = find_today_wechat_zip(day_obj, environ=environ)
+        if found is not None:
+            filled_zip = str(found)
+    template = load_run_card_template(Path(skill_dir) if skill_dir else SKILL_DIR)
+    text = (
+        template.replace("{{SKILL_DIR}}", filled_skill)
+        .replace("{{DATA_ROOT}}", filled_root)
+        .replace("{{DATE}}", filled_day)
+        .replace("{{ZIP_PATH}}", filled_zip)
+        .replace("\r\n", "\n")
+    )
+
+    filled_values = [value for value in (filled_skill, filled_root, filled_zip)
+                     if value and not value.startswith("<")]
+    if filled_values and all("/" in value and "\\" not in value for value in filled_values):
+        text = text.replace("\\", "/")
+    return text.strip() + "\n"
+
+
+def command_print_daily_prompt(args: argparse.Namespace) -> int:
+    """打印给 Agent 的完整每日执行卡（纯文本）。不创建目录、不弹窗。"""
+    skill = Path(args.skill_dir).expanduser() if getattr(args, "skill_dir", None) else SKILL_DIR
+    root = Path(args.root).expanduser() if getattr(args, "root", None) else None
+    day = parse_day(getattr(args, "date", None), root)
+    zip_path = getattr(args, "zip", None)
+    auto_zip = bool(getattr(args, "auto_zip", False)) and not zip_path
+    text = render_daily_run_card(
+        skill_dir=skill,
+        data_root=root,
+        day=day,
+        zip_path=zip_path,
+        auto_zip=auto_zip,
+    )
+    if getattr(args, "as_json", False):
+        emit({
+            "ok": True,
+            "version": VERSION,
+            "date": day.isoformat(),
+            "skill_dir": str(skill),
+            "data_root": str(root) if root else None,
+            "zip_path": zip_path or (find_today_wechat_zip(day) if auto_zip else None),
+            "text": text,
+        })
+    else:
+        # 给用户/Agent 直接复制，不加 JSON 包裹。
+        sys.stdout.write(text if text.endswith("\n") else text + "\n")
+    return 0
+
 
 
 def emit(data: dict) -> None:
@@ -1726,23 +1849,92 @@ def show_result_popup(summary: dict, summary_path: str) -> dict:
     return info
 
 
+FAIL_POPUP_TITLE = "破万卷·今日结果（未通过）"
+
+
+def fail_message(day: date, daily_file: Path, violations: list | None, error: str | None = None) -> str:
+    """3 轮仍不通过时弹窗/stdout 使用的文案：只报规则，不回显日报正文。"""
+    lines = ["破万卷今日日报未通过校验，尚未交付。", f"日期：{day.isoformat()}", f"日报：{daily_file}"]
+    if error:
+        lines.append(str(error))
+    rules = []
+    for item in violations or []:
+        if isinstance(item, dict):
+            name = item.get("rule") or item.get("name") or ""
+            hint = item.get("hint") or item.get("message") or ""
+            rules.append(f"- {name}：{hint}".rstrip("："))
+        else:
+            rules.append(f"- {item}")
+    if rules:
+        lines.append("修改 3 轮后仍卡在以下规则：")
+        lines.extend(rules)
+    else:
+        lines.append("修改 3 轮后仍未通过，但未返回具体规则名。")
+    lines.append("请按 references/coach-writing-standard.md 改正文后，再运行 finish-daily（不要加 --give-up）。")
+    return "\n".join(lines)
+
+
+def show_fail_popup(message: str) -> dict:
+    """弹一次失败系统窗；不阻塞 Agent。Windows 走 show-result.ps1 -FailPath。"""
+    method = popup_method()
+    info = {"method": method, "title": FAIL_POPUP_TITLE, "message": message, "shown": False}
+    try:
+        if method == "windows":
+            script = Path(__file__).resolve().parent / "show-result.ps1"
+            engine = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            fail_path = Path(os.environ.get("TEMP") or os.environ.get("TMP") or ".") / "powanjuan-fail-popup.txt"
+            fail_path.write_text(message, encoding="utf-8")
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            subprocess.Popen([str(engine), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                              "-FailPath", str(fail_path)], creationflags=flags)
+            info["shown"] = True
+        elif method == "macos":
+            esc = message.replace("\\", "\\\\").replace('"', '\\"')
+            subprocess.Popen(["osascript", "-e",
+                              f'display dialog "{esc}" with title "{FAIL_POPUP_TITLE}" buttons {{"好"}} default button 1'])
+            info["shown"] = True
+        elif method == "linux":
+            subprocess.run(["notify-send", "-a", "破万卷", FAIL_POPUP_TITLE, message], timeout=15, check=False)
+            info["shown"] = True
+        elif method == "none":
+            pass
+        else:
+            info["method"] = "stdout"
+    except Exception as exc:  # 弹窗失败不影响结果：退回 stdout 文案
+        info.update({"method": "stdout", "shown": False, "error": f"{type(exc).__name__}: {exc}"})
+    return info
+
+
 def command_finish_daily(args: argparse.Namespace) -> int:
     """每天收尾唯一入口：硬性验收（--strict）→ 结果摘要 → 一次系统弹窗。
-    验收不通过：退出码 2，返回 violations（只给规则名/提示/序号），不写摘要、不弹窗。"""
+    验收不通过：退出码 2，返回 violations（只给规则名/提示/序号），默认不写摘要、不弹窗。
+    加 --give-up 表示已改 3 轮仍不通过：同样不交付，但弹一次失败系统窗告诉卡在哪条规则。"""
     root = root_path(args.root)
     day = parse_day(args.date, root)
     daily_file = root / "daily" / f"{day.isoformat()}.md"
-    if not daily_file.is_file():
-        emit({"ok": False, "stage": "validate", "error": f"日报不存在：{daily_file}；先 run-daily 再撰写正文。"})
+    give_up = bool(getattr(args, "give_up", False))
+    no_popup = bool(getattr(args, "no_popup", False))
+
+    def _reject(payload: dict, violations=None, error: str | None = None) -> int:
+        if give_up:
+            message = fail_message(day, daily_file, violations, error=error)
+            payload["popup"] = ({"method": "none", "shown": False, "title": FAIL_POPUP_TITLE, "message": message}
+                                if no_popup else show_fail_popup(message))
+        emit(payload)
         return 2
+
+    if not daily_file.is_file():
+        return _reject({"ok": False, "stage": "validate",
+                        "error": f"日报不存在：{daily_file}；先 run-daily 再撰写正文。"},
+                       error=f"日报不存在：{daily_file}；先 run-daily 再撰写正文。")
     code, validation = call_captured(command_validate_daily, file=str(daily_file),
                                      limit=args.limit, strict=True)
     if code != 0:
-        emit({"ok": False, "stage": "validate", "version": VERSION, "daily": str(daily_file),
-              "violations": validation.get("violations", []),
-              "count_non_whitespace": validation.get("count_non_whitespace"),
-              "next": "按 violations 的提示改写正文（对照 references/gold/），再重跑 finish-daily；通过前不得交付。"})
-        return 2
+        return _reject({"ok": False, "stage": "validate", "version": VERSION, "daily": str(daily_file),
+                        "violations": validation.get("violations", []),
+                        "count_non_whitespace": validation.get("count_non_whitespace"),
+                        "next": "按 violations 的提示改写正文（对照 references/gold/），再重跑 finish-daily；通过前不得交付。"},
+                       violations=validation.get("violations", []))
     _, summary = call_captured(command_daily_summary, root=str(root), date=day.isoformat(),
                                agent_seconds=args.agent_seconds, archive_dir=args.archive_dir)
     popup = {"method": "none", "shown": False, "message": result_message(summary)} if args.no_popup \
@@ -1951,14 +2143,25 @@ def build_parser() -> argparse.ArgumentParser:
                           help="v1.1.0 硬性验收：个人认知教练标准（先判断/落到你/一个小动作/无清单无链接/必须有今日材料）")
     validate.set_defaults(func=command_validate_daily)
 
-    finish = sub.add_parser("finish-daily", help="v1.1.0 每日收尾：--strict 验收通过→结果摘要→一次系统弹窗（Win/macOS/Linux/stdout）")
+    finish = sub.add_parser("finish-daily", help="v1.2.0 每日收尾：--strict 验收通过→结果摘要→一次系统弹窗；--give-up 在 3 轮仍不过时弹失败窗")
     finish.add_argument("--root", required=True)
     finish.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
     finish.add_argument("--limit", type=int, default=DAILY_LIMIT)
     finish.add_argument("--agent-seconds", type=float, default=None, help="端到端耗时（秒），含阅读与撰写")
     finish.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir）")
     finish.add_argument("--no-popup", action="store_true", help="只验收与写摘要，不弹窗（测试/批处理）")
+    finish.add_argument("--give-up", action="store_true", help="已改 3 轮仍不通过：不交付，但弹系统窗告知卡在哪条规则")
     finish.set_defaults(func=command_finish_daily)
+
+    prompt = sub.add_parser("print-daily-prompt", help="打印给 Agent 的完整每日执行卡（填入 Skill 目录、数据目录、日期、zip）")
+    prompt.add_argument("--root", help="数据根目录；省略则保留占位符")
+    prompt.add_argument("--skill-dir", help="Skill 安装目录，默认本包 po-wan-juan 目录")
+    prompt.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    prompt.add_argument("--zip", help="今天的微信导出 zip 路径")
+    prompt.add_argument("--auto-zip", action=argparse.BooleanOptionalAction, default=True,
+                        help="未指定 --zip 时自动在 WeChatBridge 收件箱找当天最新导出（默认开启；--no-auto-zip 关闭）")
+    prompt.add_argument("--json", dest="as_json", action="store_true", help="以 JSON 输出（含 text 字段）")
+    prompt.set_defaults(func=command_print_daily_prompt)
 
     coach = sub.add_parser("coach-profile", help="只报告本地画像 profile/coach-profile.json 的路径与填写状态（不打印内容）")
     coach.add_argument("--root", required=True)
@@ -2011,7 +2214,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--skip-browser", action="store_true", help="跳过浏览器检测（更快）")
     doctor.set_defaults(func=command_doctor)
 
-    migrate = sub.add_parser("migrate-config", help="补齐 v1.1.0 配置字段与本地画像空白模板（不覆盖已有值/文件）")
+    migrate = sub.add_parser("migrate-config", help="补齐 v1.2.0 配置字段与本地画像空白模板（不覆盖已有值/文件）")
     migrate.add_argument("--root", required=True)
     migrate.add_argument("--archive-dir", help="落盘存档目录（写入 config.archive_dir；缺省取每用户默认文件）")
     migrate.set_defaults(func=command_migrate_config)

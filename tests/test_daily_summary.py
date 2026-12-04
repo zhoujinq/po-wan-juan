@@ -1,7 +1,7 @@
 """第5轮 t53u 测试：日报新格式校验/草稿结构、daily-summary 计数、show-result 文案、--notify 接线。
 
 全部用虚构 zip 与 mock 抽取器，不触网、不弹窗、不重启 Edge、不结束任何进程。
-show-result 只跑 -PrintMessage；--notify 用 mock 替换 subprocess.run，绝不真弹窗。
+show-result 只跑 -PrintMessage（v1.3.0 三选项文案）；--notify 用 mock 替换 subprocess.run，绝不真弹窗。
 """
 
 import contextlib
@@ -433,7 +433,7 @@ class ShowResultTests(unittest.TestCase):
         self.assertIn("贴图 4 张", out)
         self.assertIn("去重跳过 77 条", out)
         self.assertIn(self.summary["daily_path"], out)
-        self.assertIn("点确定打开完整日报", out)
+        self.assertIn("请选择：查看今日日报（默认） / 打开所在文件夹并复制路径 / 今天先不看。", out)
 
     def test_print_message_null_range_says_no_new_messages(self):
         self.summary["range_start"] = None
@@ -477,14 +477,27 @@ class ShowResultTests(unittest.TestCase):
     def test_static_guards_no_popup_in_print_mode_and_no_process_kill(self):
         text = SHOW_RESULT.read_text(encoding="utf-8-sig")
         self.assertIn("破万卷·今日结果", text)
-        self.assertIn("OKCancel", text)
+        self.assertIn("ShowDialog", text)
+        self.assertIn("查看今日日报", text)
+        self.assertIn("打开所在文件夹并复制路径", text)
+        self.assertIn("今天先不看", text)
         self.assertIn("Start-Process", text)
         self.assertIn("-NoOpen", text)
         self.assertIn("-PrintMessage", text)
+        # 不回退到只能两键的 OKCancel 主路径；不设超时自动关
+        self.assertNotIn("OKCancel", text)
+        self.assertNotRegex(text, r"(?i)auto[-_ ]?close")
+        self.assertNotRegex(text, r"\$form\.Timeout|System\.Windows\.Forms\.Timer")
         # 绝不结束进程/重启浏览器
         self.assertNotIn("Stop-Process", text)
         self.assertNotIn("taskkill", text.lower())
         self.assertNotIn("CloseMainWindow", text)
+
+    def test_print_message_keeps_noopen_flag_documented(self):
+        text = SHOW_RESULT.read_text(encoding="utf-8-sig")
+        self.assertIn("[switch]$NoOpen", text)
+        self.assertIn("[switch]$PrintMessage", text)
+        self.assertIn("SkipOpen", text)
 
 
 if __name__ == "__main__":

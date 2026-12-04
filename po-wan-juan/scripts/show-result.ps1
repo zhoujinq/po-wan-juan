@@ -1,9 +1,13 @@
-﻿# 破万卷 v1.2.0 · 每日结果摘要弹窗（第5轮 t53u；v1.2.0 增 -FailPath 失败窗）
+﻿# 破万卷 v1.3.0 · 每日结果摘要弹窗
 # 读 powanjuan.py daily-summary 写出的 state/summary-<date>.json：
 #   标题「破万卷·今日结果」；正文＝耗时/分析范围/新增消息与四类计数/去重跳过/日报路径。
-#   点「确定」用默认程序打开完整日报（Start-Process）；「取消」不打开。
-#   正文不放日报摘要正文，只放统计＋路径（避免弹窗过长）。
-# -PrintMessage 只打印文案不弹窗（供测试与排障）；-NoOpen 弹窗但确定后不打开日报。
+#   自绘 WinForms 模态窗（ShowDialog），不自动关闭、不设倒计时；进程可由 finish-daily 后台拉起。
+#   三个选项：
+#     1. 查看今日日报（默认）——用默认程序打开日报 md
+#     2. 打开所在文件夹并复制路径——Explorer /select，并把人类入口路径写入剪贴板
+#     3. 今天先不看——只关窗，不是从此关闭结果弹窗
+#   展示/复制路径优先用人类入口：<成果夹>\每日日报\YYYY-MM-DD.md（目录连接可用时），否则用 summary.daily_path。
+# -PrintMessage 只打印文案不弹窗（供测试与排障）；-NoOpen 弹窗但「查看今日日报」不打开文件。
 # 本脚本不创建计划任务、不触碰浏览器进程、不结束任何进程。
 [CmdletBinding()]
 param(
@@ -19,27 +23,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $FailTitle = '破万卷·今日结果（未通过）'
 
-if ($FailPath -or $FailMessage) {
-    if ($FailPath) {
-        if (-not (Test-Path -LiteralPath $FailPath)) { throw "失败提示文件不存在：$FailPath" }
-        $FailMessage = Get-Content -LiteralPath $FailPath -Raw -Encoding UTF8
-    }
-    if ($PrintMessage) {
-        [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
-        Write-Output $FailMessage
-        exit 0
-    }
-    Add-Type -AssemblyName System.Windows.Forms
-    [void][System.Windows.Forms.MessageBox]::Show(
-        $FailMessage,
-        $FailTitle,
-        [System.Windows.Forms.MessageBoxButtons]::OK,
-        [System.Windows.Forms.MessageBoxIcon]::Warning
-    )
-    exit 0
-}
-
-
 function Resolve-SummaryPath {
     if ($SummaryPath) { return $SummaryPath }
     if ($Root -and $Date) { return (Join-Path (Join-Path $Root 'state') "summary-$Date.json") }
@@ -54,7 +37,48 @@ function Format-Duration([double]$seconds) {
     return "$rest 秒"
 }
 
-function Get-ResultMessage($summary) {
+function Resolve-DataRoot($summary, [string]$summaryFile) {
+    if ($Root) { return $Root }
+    if ($summary.data_root) { return [string]$summary.data_root }
+    if ($summaryFile) {
+        $stateDir = Split-Path -Parent $summaryFile
+        if ((Split-Path -Leaf $stateDir) -eq 'state') {
+            return (Split-Path -Parent $stateDir)
+        }
+    }
+    if ($summary.daily_path) {
+        $dailyDir = Split-Path -Parent ([string]$summary.daily_path)
+        if ((Split-Path -Leaf $dailyDir) -eq 'daily') {
+            return (Split-Path -Parent $dailyDir)
+        }
+    }
+    return $null
+}
+
+function Resolve-DisplayDailyPath($summary, [string]$dataRoot) {
+    $fallback = $null
+    if ($summary.daily_path) { $fallback = [string]$summary.daily_path }
+    $dayName = $null
+    if ($summary.date) {
+        $dayName = "$($summary.date).md"
+    }
+    elseif ($fallback) {
+        $dayName = Split-Path -Leaf $fallback
+    }
+    elseif ($Date) {
+        $dayName = "$Date.md"
+    }
+    if ($dataRoot -and $dayName) {
+        $human = Join-Path (Join-Path (Split-Path -Parent $dataRoot) '每日日报') $dayName
+        if (Test-Path -LiteralPath $human) { return $human }
+        $underRoot = Join-Path (Join-Path $dataRoot 'daily') $dayName
+        if (Test-Path -LiteralPath $underRoot) { return $underRoot }
+    }
+    if ($fallback) { return $fallback }
+    return $null
+}
+
+function Get-ResultMessage($summary, [string]$displayPath) {
     $lines = @()
     $elapsed = $summary.elapsed_pipeline_seconds
     $agent = $summary.agent_seconds
@@ -79,18 +103,173 @@ function Get-ResultMessage($summary) {
     $lines += "共 $($summary.messages_new) 条消息（新增）：文章 $($summary.articles) 篇、图文 $($summary.image_text) 条、视频 $($summary.videos) 个、随笔 $($summary.notes) 条、贴图 $($summary.images) 张"
     $lines += "去重跳过 $($summary.messages_dup) 条"
     if ($summary.body_status -eq 'placeholder') { $lines += '正文待 Agent 撰写' }
-    if ($summary.daily_path) { $lines += "日报：$($summary.daily_path)" }
+    if ($displayPath) { $lines += ("日报：" + $displayPath) }
+    elseif ($summary.daily_path) { $lines += ("日报：" + [string]$summary.daily_path) }
     $lines += ''
-    $lines += '点确定打开完整日报（取消则不打开）。'
+    $lines += '请选择：查看今日日报（默认） / 打开所在文件夹并复制路径 / 今天先不看。'
     return ($lines -join "`n")
 }
 
+function Show-FailForm {
+    param([string]$Message, [string]$Title)
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = $Title
+    $form.StartPosition = 'CenterScreen'
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.ShowInTaskbar = $true
+    $form.TopMost = $true
+    $form.AutoScaleMode = 'Font'
+    $form.ClientSize = New-Object System.Drawing.Size(520, 360)
+
+    $box = New-Object System.Windows.Forms.TextBox
+    $box.Multiline = $true
+    $box.ReadOnly = $true
+    $box.ScrollBars = 'Vertical'
+    $box.BorderStyle = 'None'
+    $box.BackColor = $form.BackColor
+    $box.Location = New-Object System.Drawing.Point(16, 16)
+    $box.Size = New-Object System.Drawing.Size(488, 280)
+    $box.Text = $Message
+    $form.Controls.Add($box)
+
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = '知道了'
+    $ok.Size = New-Object System.Drawing.Size(100, 32)
+    $ok.Location = New-Object System.Drawing.Point(404, 308)
+    $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.AcceptButton = $ok
+    $form.Controls.Add($ok)
+    [void]$form.ShowDialog()
+    $form.Dispose()
+}
+
+function Show-ResultForm {
+    param(
+        [string]$Message,
+        [string]$DailyPath,
+        [switch]$SkipOpen
+    )
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = '破万卷·今日结果'
+    $form.StartPosition = 'CenterScreen'
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.ShowInTaskbar = $true
+    $form.TopMost = $true
+    $form.AutoScaleMode = 'Font'
+    $form.ClientSize = New-Object System.Drawing.Size(560, 400)
+    # 不设自动关闭或倒计时；用户必须点按钮或关窗。
+
+    $box = New-Object System.Windows.Forms.TextBox
+    $box.Multiline = $true
+    $box.ReadOnly = $true
+    $box.ScrollBars = 'Vertical'
+    $box.BorderStyle = 'None'
+    $box.BackColor = $form.BackColor
+    $box.Location = New-Object System.Drawing.Point(16, 16)
+    $box.Size = New-Object System.Drawing.Size(528, 300)
+    $box.Text = $Message
+    $form.Controls.Add($box)
+
+    $btnView = New-Object System.Windows.Forms.Button
+    $btnView.Text = '查看今日日报'
+    $btnView.Size = New-Object System.Drawing.Size(140, 36)
+    $btnView.Location = New-Object System.Drawing.Point(16, 340)
+    $btnView.DialogResult = [System.Windows.Forms.DialogResult]::Yes
+    $form.AcceptButton = $btnView
+    $form.Controls.Add($btnView)
+
+    $btnFolder = New-Object System.Windows.Forms.Button
+    $btnFolder.Text = '打开所在文件夹并复制路径'
+    $btnFolder.Size = New-Object System.Drawing.Size(220, 36)
+    $btnFolder.Location = New-Object System.Drawing.Point(168, 340)
+    $btnFolder.DialogResult = [System.Windows.Forms.DialogResult]::Retry
+    $form.Controls.Add($btnFolder)
+
+    $btnSkip = New-Object System.Windows.Forms.Button
+    $btnSkip.Text = '今天先不看'
+    $btnSkip.Size = New-Object System.Drawing.Size(140, 36)
+    $btnSkip.Location = New-Object System.Drawing.Point(404, 340)
+    $btnSkip.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.CancelButton = $btnSkip
+    $form.Controls.Add($btnSkip)
+
+    $choice = $form.ShowDialog()
+    $form.Dispose()
+
+    if ($choice -eq [System.Windows.Forms.DialogResult]::Yes) {
+        if (-not $SkipOpen) {
+            if ($DailyPath -and (Test-Path -LiteralPath $DailyPath)) {
+                Start-Process -FilePath $DailyPath
+            }
+            else {
+                [void][System.Windows.Forms.MessageBox]::Show(
+                    "日报文件不存在：$DailyPath",
+                    '破万卷·今日结果',
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                )
+            }
+        }
+    }
+    elseif ($choice -eq [System.Windows.Forms.DialogResult]::Retry) {
+        if ($DailyPath) {
+            try {
+                [System.Windows.Forms.Clipboard]::SetText($DailyPath)
+            } catch {
+                # 剪贴板偶发占用：仍继续打开文件夹
+            }
+            if (Test-Path -LiteralPath $DailyPath) {
+                Start-Process -FilePath 'explorer.exe' -ArgumentList @('/select,', $DailyPath)
+            }
+            else {
+                $dir = Split-Path -Parent $DailyPath
+                if ($dir -and (Test-Path -LiteralPath $dir)) {
+                    Start-Process -FilePath 'explorer.exe' -ArgumentList $dir
+                }
+                else {
+                    [void][System.Windows.Forms.MessageBox]::Show(
+                        "日报文件不存在：$DailyPath",
+                        '破万卷·今日结果',
+                        [System.Windows.Forms.MessageBoxButtons]::OK,
+                        [System.Windows.Forms.MessageBoxIcon]::Warning
+                    )
+                }
+            }
+        }
+    }
+    # Cancel / 关闭窗口＝今天先不看：什么也不做
+}
+
+# ---- 失败窗 ----
+if ($FailPath -or $FailMessage) {
+    if ($FailPath) {
+        if (-not (Test-Path -LiteralPath $FailPath)) { throw "失败提示文件不存在：$FailPath" }
+        $FailMessage = Get-Content -LiteralPath $FailPath -Raw -Encoding UTF8
+    }
+    if ($PrintMessage) {
+        [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+        Write-Output $FailMessage
+        exit 0
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    Show-FailForm -Message $FailMessage -Title $FailTitle
+    exit 0
+}
+
+# ---- 成功结果窗 ----
 $path = Resolve-SummaryPath
 if (-not (Test-Path -LiteralPath $path)) {
     throw "结果摘要不存在：$path（请先运行 powanjuan.py daily-summary）"
 }
 $summary = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
-$message = Get-ResultMessage $summary
+$dataRoot = Resolve-DataRoot $summary $path
+$displayPath = Resolve-DisplayDailyPath $summary $dataRoot
+$message = Get-ResultMessage $summary $displayPath
 
 if ($PrintMessage) {
     # 只打印文案：不弹窗、不打开日报、不创建任何目录，供测试与排障。
@@ -100,23 +279,6 @@ if ($PrintMessage) {
 }
 
 Add-Type -AssemblyName System.Windows.Forms
-$choice = [System.Windows.Forms.MessageBox]::Show(
-    $message,
-    '破万卷·今日结果',
-    [System.Windows.Forms.MessageBoxButtons]::OKCancel,
-    [System.Windows.Forms.MessageBoxIcon]::Information
-)
-if ($choice -eq [System.Windows.Forms.DialogResult]::OK -and -not $NoOpen) {
-    if ($summary.daily_path -and (Test-Path -LiteralPath $summary.daily_path)) {
-        Start-Process -FilePath $summary.daily_path
-    }
-    else {
-        [void][System.Windows.Forms.MessageBox]::Show(
-            "日报文件不存在：$($summary.daily_path)",
-            '破万卷·今日结果',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Warning
-        )
-    }
-}
+Add-Type -AssemblyName System.Drawing
+Show-ResultForm -Message $message -DailyPath $displayPath -SkipOpen:$NoOpen
 exit 0

@@ -1,15 +1,15 @@
 ---
 name: po-wan-juan
-description: 破万卷：使用者明确说「启动每天破万卷」后才进入每日循环——每晚接收当天微信聊天导出 zip，先去重（批内＋跨天，硬性），再按载体分给 5–10 个并行子 Agent 做轻量抽取（公众号纯文/图文/纯图、贴图：看图理解画面并抄出图内文字；视频号、Bilibili 与其他视频：先抓字幕，没有字幕则用本机 SenseVoice-Small 转写），最后合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是新闻摘要）；完整抽取与消化知识写入 Agent 记忆，原始投喂与证据落盘本地档案；每周另给约 1000 字周总结并推荐一篇值得亲读的文章。面向人的输出只有日摘和周总结。v1.2.0 起任何 Agent（Grok Bot、豆包工作、Workbuddy 或其他）都按同一份写法标准、同一个 --strict 校验器与 finish-daily 收尾弹窗交付，格式与质量一致。也支持单篇轻量抽取。用户提到“破万卷：这是今天的聊天记录”、“破万卷”“启动每天破万卷”“停止每天破万卷”“每日投喂”“zip 投喂”“阅读聊天记录”“读一篇/一本书/一个视频”“每周亲读”，「完整执行卡」「print-daily-prompt」，或安装、预览、卸载每日 22 点提醒时使用。
+description: 破万卷：使用者明确说「启动每天破万卷」后才进入每日循环——每晚接收当天微信聊天导出 zip，先去重（批内＋跨天，硬性），再按载体分给 5–10 个并行子 Agent 做轻量抽取（公众号纯文/图文/纯图、贴图：看图理解画面并抄出图内文字；视频号、Bilibili 与其他视频：先抓字幕，没有字幕则用本机 SenseVoice-Small 转写），最后合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是新闻摘要）；完整抽取与消化知识写入 Agent 记忆，原始投喂与证据落盘本地档案；每周另给约 1000 字周总结并推荐一篇值得亲读的文章。面向人的输出只有日摘和周总结。v1.3.0 起任何 Agent（Grok Bot、豆包工作、Workbuddy 或其他）都按同一份写法标准、同一个 --strict 校验器与 finish-daily 收尾弹窗交付，格式与质量一致。也支持单篇轻量抽取。用户提到“破万卷：这是今天的聊天记录”、“破万卷”“启动每天破万卷”“停止每天破万卷”“每日投喂”“zip 投喂”“阅读聊天记录”“读一篇/一本书/一个视频”“每周亲读”，「完整执行卡」「print-daily-prompt」，或安装、预览、卸载每日 22 点提醒时使用。
 ---
 
-# 破万卷（v1.2.0）
+# 破万卷（v1.3.0）
 
 **定位一句话：个人认知教练，不是新闻摘要。** 产出是**判断与长进**，不是内容复述——新闻摘要有极客公园、36氪做得更好，破万卷更关注使用者本人：今天最值得带走的判断、它修正或加深了哪个常见认知、对他的工作/做 Agent 产品与工具/投资/生活状态意味着什么。
 
 降低筛选与阅读成本，把关键阅读和最终判断留给用户。**易用性第一**：一句明确的话启动、每天丢一个 zip、在 30–60 分钟内看到一段不超过 400 字的短输出。面向使用者的输出只有**每日日摘（≤400 字）**与**每周周总结（约 1000 字＋一篇亲读推荐）**。个人档案只是可阅读、可修改、可回滚的文件，不是训练完成的模型或真人意识。
 
-## v1.2.0 跨 Agent 统一交付（强制，所有 Agent 相同）
+## v1.3.0 跨 Agent 统一交付（强制，所有 Agent 相同）
 
 本文件是唯一事实来源。无论运行者是 Grok Bot、豆包工作 CLI、Workbuddy，还是任何其他用户自己的 Agent，**输入、格式、质量门槛、弹窗都一样**；各家只在 `adapters/` 里有一层薄薄的接入说明。给 Agent 的每日提示词由模板 `references/daily-run-prompt.md` 生成完整「今日执行卡」，不要另写一份与本 Skill 脱节的交接词。
 
@@ -23,7 +23,7 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 2. **跑流水线**：`python scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<附件>" --date YYYY-MM-DD`（归档→消息级去重→拆条→抽取→带「今日材料」的草稿）。
 3. **写正文**：只替换草稿里「## 今日摘要」下的【待撰写】一行——先亮判断（优先用他自己转给自己的话）→ 落到今天的真实决定 → 连到长期成长 → 结尾「小动作：……」只一个；≤400 字，用“你”，写人话；正文不放标题、计数、链接、清单。
 4. **写→验→改闭环**：`python scripts/powanjuan.py finish-daily --root "<数据目录>" --date YYYY-MM-DD --agent-seconds <端到端秒数>`。它先跑 `validate-daily --strict`；`ok=false` 就按 `violations` 改正文再跑，**最多 3 轮**，仍不过如实告诉用户卡在哪条规则，不得硬交。
-5. **交付**：`ok=true` 时 `finish-daily` 已写好结果摘要并弹出一次系统窗「破万卷·今日结果」（耗时、分析时间范围、各类计数、日报路径；Windows＝`show-result.ps1`，macOS＝`osascript`，Linux＝`notify-send`，无桌面＝`popup.method=stdout`，把 `popup.message` 一并发给用户）。对话里原样贴正文＋日报路径，然后结束本轮。修改 3 轮仍不通过时，不要硬交：运行 `finish-daily --give-up`，用系统弹窗告诉用户卡在哪条规则，并在对话里说明。
+5. **交付**：`ok=true` 时 `finish-daily` 已写好结果摘要并弹出一次系统窗「破万卷·今日结果」（耗时、分析时间范围、各类计数、日报路径；Windows＝`show-result.ps1` 三选项（查看今日日报／打开所在文件夹并复制路径／今天先不看；不自动关闭），macOS＝`osascript`，Linux＝`notify-send`，无桌面＝`popup.method=stdout`，把 `popup.message` 一并发给用户）。对话里原样贴正文＋日报路径，然后结束本轮。修改 3 轮仍不通过时，不要硬交：运行 `finish-daily --give-up`，用系统弹窗告诉用户卡在哪条规则，并在对话里说明。
 
 **多模态抽取（强制，写进本 Skill，不必用户每次补充）：**
 - 图片：用看图能力理解画面内容，不只做文字识别（OCR）；图里有字也要抄出来。
@@ -125,7 +125,7 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
    ```
 
    新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准：>400 字报错、空白报错，并查**禁用语句**（`title_marks`/`count_phrase`/`suggest_read`/`skippable`/`placeholder`），命中即不合格（退出码 2，`violations` 只给规则名、提示与字符序号，不回显原文）；旧格式（无该标题）兼容旧规则、不查禁用语句；「今日材料」等非正文不检查。校验失败就按提示重写正文后重试。**对话里只展示日摘正文**（400 字内）和日摘、档案的本地文件位置。**抽取结果只落盘**，不逐条推送；用户点名要看某条抽取时再单独给出。交付后立即结束本轮，不空转等待。
-6. **结果摘要与弹窗（v1.1.0 起为默认路径：`finish-daily` 验收通过后自动完成；以下为分步命令）**：`python scripts/powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]` 写 `state/summary-<date>.json`（脚本耗时、可选端到端耗时、本次新消息时间范围、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报路径、`body_status`；只统计 message_time 落在新范围内的条目，遗留条目计入 `excluded_stale`）。`body_status`：正文仍是【待撰写】占位/缺失/空白为 `placeholder`，已撰写为 `final`。Windows 下 `scripts/show-result.ps1 -SummaryPath "<summary.json>"` 弹「破万卷·今日结果」窗，点确定用默认程序打开完整日报；占位时弹窗加一行「正文待 Agent 撰写」；`-PrintMessage` 只打印不弹窗。`run-daily --notify` 可在结束后自动完成这两步（默认关闭）。
+6. **结果摘要与弹窗（v1.1.0 起为默认路径：`finish-daily` 验收通过后自动完成；以下为分步命令）**：`python scripts/powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]` 写 `state/summary-<date>.json`（脚本耗时、可选端到端耗时、本次新消息时间范围、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报路径、`body_status`；只统计 message_time 落在新范围内的条目，遗留条目计入 `excluded_stale`）。`body_status`：正文仍是【待撰写】占位/缺失/空白为 `placeholder`，已撰写为 `final`。Windows 下 `scripts/show-result.ps1 -SummaryPath "<summary.json>"` 弹「破万卷·今日结果」自绘窗（不自动关闭）：默认「查看今日日报」打开 md；「打开所在文件夹并复制路径」用 Explorer `/select` 并复制人类入口路径；「今天先不看」只关本次窗口。占位时加一行「正文待 Agent 撰写」；`-PrintMessage` 只打印不弹窗；`-NoOpen` 保留。`run-daily --notify` 可在结束后自动完成（默认关闭）。
 7. **不制造伪洞察**：若今天没有值得打断用户的内容，诚实输出“今天没有值得打断你的内容”，可附一个需要用户判断的问题；不编造与用户目标、职业或处境的关系。
 8. **无人值守草稿只是占位（第6轮）**：`run-daily` 自动生成的日摘正文是一行【待撰写】占位（validator 判不合格，`draft_is_placeholder: true`），标题清单与一句话要点在「今日材料」；输出 JSON 附 `writing_brief`（写法规则要点＋画像文件路径，不含画像内容）。Agent 必须按第 4 步撰写正文、通过校验后才能交付；占位稿不得当成最终日报。
 
@@ -230,8 +230,8 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - `archive-zip` / `archive-backfill` / `archive-index`（v1.0.0）：单个 zip 只存档不拆条／按时间顺序批量补录（可写只含计数与哈希前缀的补录报告）／重建存档索引；源目录只读只复制，存档在仓库外。
 - `dedupe-items`：条目级去重（批内＋跨天），默认只检查不写入，`--root` 比对历史、`--commit` 才记录。
 - `validate-daily`：校验日报正文≤400字＋新格式禁用语句；`--strict`（v1.1.0）再加「个人认知教练」硬性验收（见 `references/coach-writing-standard.md`）。新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准（含标点、不含标题），>400 报错、空白报错；正文命中禁用语句（书名号标题/计数/建议精读类/可略过类/【待撰写】占位）即不合格（退出码 2，`violations` 只给规则名/提示/字符序号，不回显原文）；非正文不计字数、不检查。旧格式（无该标题）兼容旧规则（第一个独立 `---` 前全部非空白字符，含标题），不查禁用语句。
-- `print-daily-prompt`（v1.2.0）：打印给 Agent 的完整每日执行卡（纯文本）。可填 `--root`、`--skill-dir`、`--date`、`--zip`；未给 `--zip` 时默认在本机 WeChatBridge 收件箱查找当天最新导出（`--no-auto-zip` 关闭）。`--json` 以 JSON 输出（含 `text` 字段）。不创建目录、不弹窗。
-- `finish-daily`（v1.1.0，v1.2.0 增 `--give-up`）：每日收尾唯一入口——`validate-daily --strict` 通过→写结果摘要→弹一次「破万卷·今日结果」系统窗（Windows `show-result.ps1` 后台拉起不阻塞／macOS `osascript`／Linux `notify-send`／否则 `popup.method=stdout` 返回同一份文案）；不通过退出码 2 并给 `violations`，默认不弹窗（供改写重跑）。已改 3 轮仍不通过时加 `--give-up`：不交付，但弹一次失败系统窗告知卡在哪条规则。`POWANJUAN_POPUP=auto|windows|macos|linux|stdout|none` 可强制方式，`--no-popup` 只验收与写摘要（或只返回失败文案）。
+- `print-daily-prompt`（v1.3.0）：打印给 Agent 的完整每日执行卡（纯文本）。可填 `--root`、`--skill-dir`、`--date`、`--zip`；未给 `--zip` 时默认在本机 WeChatBridge 收件箱查找当天最新导出（`--no-auto-zip` 关闭）。`--json` 以 JSON 输出（含 `text` 字段）。不创建目录、不弹窗。
+- `finish-daily`（v1.1.0，v1.3.0 增 `--give-up`）：每日收尾唯一入口——`validate-daily --strict` 通过→写结果摘要→弹一次「破万卷·今日结果」系统窗（Windows `show-result.ps1` 后台拉起三选项窗不阻塞／macOS `osascript`／Linux `notify-send`／否则 `popup.method=stdout` 返回同一份文案）；不通过退出码 2 并给 `violations`，默认不弹窗（供改写重跑）。已改 3 轮仍不通过时加 `--give-up`：不交付，但弹一次失败系统窗告知卡在哪条规则。`POWANJUAN_POPUP=auto|windows|macos|linux|stdout|none` 可强制方式，`--no-popup` 只验收与写摘要（或只返回失败文案）。
 - `daily-summary`（第5轮起）：写 `state/summary-<date>.json` 结果摘要并打印——脚本耗时（取 run-<date>.json）、可选 `--agent-seconds` 端到端耗时、本次新消息时间范围（取存档入档记录 files[].min/max，全重复为 null）、新增/重复消息数、文章/图文/视频/随笔计数与贴图数（attachments.new）、日报与存档路径、`body_status`（正文占位/缺失/空白为 placeholder，已撰写为 final）；只统计 message_time 落在新范围内的条目，遗留计入 `excluded_stale`。
 - `week`、`status`：ISO 周计算与状态检查（含每日循环状态、上次运行、失败清单与当天抽取数）；`week` 输出附 `writing_brief`（周报写法规则要点＋画像文件路径，不含画像内容）。
 - `run-daily`（v1.0.0）：每日流水线一键执行；幂等、跨天去重、单条失败隔离、断点续跑、单条超时与总预算、可读日志；`--zip` 接受粘贴路径，落盘存档透传（`--archive-dir`/`--no-archive`）；日摘草稿正文为【待撰写】占位（第6轮，`draft_is_placeholder: true`，validator 判不合格），标题清单与一句话要点入非正文「今日材料」，输出附 `writing_brief`；`--notify` 结束后自动写结果摘要并弹「破万卷·今日结果」窗（默认关闭，仅 Windows）。
@@ -246,7 +246,7 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 
 `scripts/edge-debug-helper.ps1`（v1.0.0，另有 `.cmd` 双击入口）：主 Edge 调试端口一键助手；探测 9222→确认重启→junction 绕过默认档限制→带参重启→轮询端口如实报告；`-CheckOnly` 只探测、`-CreateShortcut` 建桌面快捷方式、`-WhatIf` 干跑、`-Force` 免交互确认。
 
-`scripts/show-result.ps1`（第5轮起）：读 daily-summary 的结果摘要 JSON，弹「破万卷·今日结果」窗（耗时/分析范围/新增消息与四类计数/去重跳过/日报路径；`body_status` 为占位时加一行「正文待 Agent 撰写」），点确定用默认程序打开完整日报、取消不打开；`-PrintMessage` 只打印文案不弹窗（供测试）、`-NoOpen` 弹窗但确定后不打开；支持 `-SummaryPath` 或 `-Root <数据目录> -Date YYYY-MM-DD`。不创建计划任务、不触碰浏览器进程。
+`scripts/show-result.ps1`（v1.3.0）：读 daily-summary 的结果摘要 JSON，弹「破万卷·今日结果」自绘窗（不自动关闭；耗时/分析范围/新增消息与四类计数/去重跳过/日报路径；`body_status` 为占位时加一行「正文待 Agent 撰写」）。三选项：查看今日日报（默认）／打开所在文件夹并复制路径／今天先不看；展示与复制优先人类入口 `每日日报\YYYY-MM-DD.md`。`-PrintMessage` 只打印文案不弹窗（供测试）、`-NoOpen` 弹窗但「查看今日日报」不打开文件；支持 `-SummaryPath` 或 `-Root <数据目录> -Date YYYY-MM-DD`。不创建计划任务、不触碰浏览器进程。
 
 `adapters/`（v1.1.0）：Grok Bot、豆包工作 CLI、Workbuddy 与通用 Agent 的接入说明，全部指向本文件与同一个校验器。
 

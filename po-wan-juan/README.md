@@ -1,4 +1,4 @@
-# 破万卷 · 可安装 Skill（v1.2.0）
+# 破万卷 · 可安装 Skill（v1.3.0）
 
 **定位一句话：个人认知教练，不是新闻摘要。** 把每天的微信聊天导出 zip 交给 Agent：先去重（批内＋跨天），再按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR），最后合并一步按「个人认知教练」写法写出不超过 400 字的日摘——正文是**判断与长进**（先判断→与你的关系→最多一个小动作），不是标题清单或内容复述，一天约 100 条在 30–60 分钟内完成。完整抽取与知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结（这一周认知上的变化），并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
 
@@ -30,7 +30,7 @@
 
 真实聊天、日摘、档案、记忆只放在你确认的本地数据目录（仓库之外）。公开仓库与预览页只用虚构示例。**用户画像仅本地**：`profile/coach-profile.json` 只放本地数据目录（`init` 建空白模板、已存在绝不覆盖），绝不进公开仓库；撰写日报/周报前先读它，缺失或空白按通用定位写并提示补全；`coach-profile` 子命令只报告路径与填写状态，不打印内容。Agent 不假装读过：无法访问、无字幕、无画面都会如实标注。
 
-## v1.2.0 新增
+## v1.3.0 新增
 
 - 每日提示词改为由 `references/daily-run-prompt.md` 生成的完整执行卡；`print-daily-prompt` 与 22:00 弹窗/剪贴板输出同一份（尽量自动填入 Skill 目录、数据目录、日期和当天 WeChatBridge zip）。用户只需附上 zip 或点确定复制执行卡。
 - 多模态规则写进 Skill：图片要看图理解画面，不只做 OCR；无字幕视频用本机 SenseVoice-Small 转写；没读到的条目如实写入「今日材料」。
@@ -55,8 +55,8 @@
 - **日报新格式（第5轮）＋个人认知教练写法（第6轮）**：`daily/YYYY-MM-DD.md`＝`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字放最前）→ `---` → `## 以下为非正文信息（今日材料 / 统计 / 降级 / 来源 / 路径）`。第6轮起正文＝判断与长进：①先给一两句今天最值得带走的判断；②再讲它与你自己（工作、做 Agent 产品与工具、投资、生活状态）的关系、修正或加深了哪个常见认知；③最多一个小动作或值得想的问题；④不列标题、不堆数字，没价值的内容直接不提；⑤你转给自己的随笔、情绪图也是信号，可点到、不说教；⑥写人话。`validate-daily` 只数「今日摘要与第一条 --- 之间」的正文（>400 报错、空白报错），并强制正文禁令：书名号标题、“共 N 条/篇/个”计数、“建议精读/二选一”、“可略过/无需处理”、【待撰写】占位，命中即不合格（`violations` 只给规则名/提示/字符序号，不回显原文）；旧格式兼容、不查禁用语句；标题清单与一句话要点放非正文新增的**今日材料**小节。
 - **无人值守草稿＝占位（第6轮）**：`run-daily` 自动草稿正文是一行【待撰写】占位（validator 判不合格，输出 `draft_is_placeholder: true` 与 `writing_brief` 规则要点＋画像路径），材料在「今日材料」；Agent 先读 `profile/coach-profile.json` 撰写定稿并通过校验后才交付。`daily-summary` 增 `body_status`（placeholder/final），占位时结果弹窗加一行「正文待 Agent 撰写」。周报同定位：约 1000 字写这一周认知上的变化＋一篇亲读推荐（为什么对你此刻重要），`week` 输出附 `writing_brief`。
 - **用户画像只放本地（第6轮）**：`init` 在数据目录建空白模板 `profile/coach-profile.json`（字段：schema_version/role_context/focus_areas/priorities/tone/avoid/notes），`migrate-config` 对旧目录补建，已存在绝不覆盖；撰写日报/周报前先读它，缺失或空白按通用定位写并提示补全。`python scripts/powanjuan.py coach-profile --root "<数据目录>"` 只报告路径与填写状态，不打印内容；该文件绝不进公开仓库（`.gitignore` 已加规则），仓库只放虚构示例 `examples/coach-profile-虚构示例.json`。
-- **结果摘要与弹窗（第5轮）**：`python scripts/powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]` 写 `state/summary-<date>.json`（脚本/端到端耗时、本次新消息时间范围[全重复为 null]、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径；遗留条目计入 excluded_stale 不进计数）。`scripts/show-result.ps1 -SummaryPath "<summary.json>"` 弹「破万卷·今日结果」窗，点确定用默认程序打开完整日报、取消不打开；`-PrintMessage` 只打印不弹窗、`-NoOpen` 确定后不打开。`run-daily --notify` 结束后自动完成这两步（默认关闭）。
+- **结果摘要与弹窗（第5轮）**：`python scripts/powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]` 写 `state/summary-<date>.json`（脚本/端到端耗时、本次新消息时间范围[全重复为 null]、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径；遗留条目计入 excluded_stale 不进计数）。`scripts/show-result.ps1 -SummaryPath "<summary.json>"` 弹「破万卷·今日结果」三选项窗（查看今日日报／打开所在文件夹并复制路径／今天先不看；不自动关闭）；`-PrintMessage` 只打印不弹窗、`-NoOpen` 时「查看今日日报」不打开文件。`run-daily --notify` 结束后自动完成（默认关闭）。
 - **22:00 提醒措辞（第5轮）**：主文案新增「也可以直接把 zip 的路径贴给 Agent」；B站降级提示改为四步写法——先在 `edge://settings/system` 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 `scripts\edge-debug-helper.cmd` 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。
-- **22:00 只弹一次＋提示词补足信息（第7轮 t56u）**：22:00 只保留第一个弹窗（不再弹出「投喂提示词已复制」）。v1.2.0 起弹窗与剪贴板改为完整执行卡，不再是两行短句。
+- **22:00 只弹一次＋提示词补足信息（第7轮 t56u）**：22:00 只保留第一个弹窗（不再弹出「投喂提示词已复制」）。v1.3.0 起弹窗与剪贴板改为完整执行卡，不再是两行短句。
 
 详细流程见 `SKILL.md` 与 `references/daily-loop.md`；B站登录与排障见仓库 `README.md`。

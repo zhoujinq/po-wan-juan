@@ -104,7 +104,7 @@
 ## ⑦ 结果摘要与弹窗（第5轮，可选）
 
 - `powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]`：写 `state/summary-<date>.json` 并打印。字段：`elapsed_pipeline_seconds`（取 `state/run-<date>.json`）、`agent_seconds`（可选端到端耗时）、`range_start/range_end`（本次**新消息**时间范围，取存档 `_入档记录.jsonl` 里本次 zip 的 files[].min/max；全重复/已存在跳过为 null）、`messages_new/messages_dup`、`articles/image_text/videos/notes`（只统计 message_time 落在新范围内的条目）、`images`（存档 attachments.new）、`daily_path/archive_files`、`body_status`（第6轮：正文含【待撰写】占位/缺失/空白为 `placeholder`，已撰写为 `final`）；当日 items 里的此前遗留计入 `excluded_stale`，不进计数。
-- `scripts/show-result.ps1 -SummaryPath "<summary.json>"`：弹「破万卷·今日结果」窗，正文＝①本次耗时（脚本X秒；端到端Y分Z秒，有则显示）②分析时间范围「A 至 B」③共 N 条消息（新增）与文章/图文/视频/随笔/贴图计数④去重跳过 K 条⑤`body_status` 为占位时加一行「正文待 Agent 撰写」⑥「点确定打开完整日报」＋日报路径。点确定用默认程序打开日报（`Start-Process`），取消不打开；弹窗只放统计＋路径，不放日报摘要正文。`-PrintMessage` 只打印不弹窗（供测试），`-NoOpen` 弹窗但确定后不打开。
+- `scripts/show-result.ps1 -SummaryPath "<summary.json>"`：弹「破万卷·今日结果」自绘窗（`ShowDialog`，不自动关闭）。正文＝①本次耗时（脚本X秒；端到端Y分Z秒，有则显示）②分析时间范围「A 至 B」③共 N 条消息（新增）与文章/图文/视频/随笔/贴图计数④去重跳过 K 条⑤`body_status` 为占位时加一行「正文待 Agent 撰写」⑥日报路径（优先成果夹「每日日报」入口）⑦三选项说明。按钮：查看今日日报（默认，`Start-Process`）／打开所在文件夹并复制路径（Explorer `/select` + 剪贴板）／今天先不看（只关本次窗）。弹窗只放统计＋路径，不放日报摘要正文。`-PrintMessage` 只打印不弹窗（供测试），`-NoOpen` 弹窗但「查看今日日报」不打开文件。
 - `run-daily --notify`：结束后自动写结果摘要并调弹窗（默认关闭，不影响测试；仅 Windows）。
 
 ## 周日附加

@@ -94,7 +94,7 @@ class ReminderPromptTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8-sig")
         self.assertIn("[string]$Time = '22:00'", text)
         self.assertIn("$TaskName = '破万卷-每日投喂提醒'", text)
-        self.assertIn("$ScriptVersion = '1.2.0'", text)
+        self.assertIn("$ScriptVersion = '1.3.0'", text)
 
     def test_port_check_only_outputs_json_without_side_effects(self):
         with socket.socket() as sock:

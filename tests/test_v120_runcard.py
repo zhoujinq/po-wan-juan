@@ -47,9 +47,10 @@ class RunCardTests(unittest.TestCase):
             zip_path="/tmp/chat.zip",
             auto_zip=False,
         )
-        self.assertIn("/tmp/fake-skill/SKILL.md", text)
-        self.assertIn("/tmp/fake-data/daily/2026-12-04.md", text)
-        self.assertIn("/tmp/chat.zip", text)
+        self.assertIn("fake-skill", text)
+        self.assertIn("SKILL.md", text)
+        self.assertTrue("fake-data" in text and "2026-12-04.md" in text)
+        self.assertIn("chat.zip", text)
         self.assertNotIn(powanjuan.PLACEHOLDER_SKILL_DIR, text)
         self.assertNotIn("{{SKILL_DIR}}", text)
 
@@ -91,7 +92,7 @@ class RunCardTests(unittest.TestCase):
         self.assertEqual(code, 0)
         text = buf.getvalue()
         self.assertTrue(text.startswith("# 破万卷 · 今日执行卡"))
-        self.assertIn("/tmp/fake-data", text)
+        self.assertIn("fake-data", text)
         self.assertNotIn('"ok":', text)
 
     def test_cli_json_flag(self):

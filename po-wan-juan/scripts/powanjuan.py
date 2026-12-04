@@ -90,8 +90,14 @@ def render_daily_run_card(
     environ: dict | None = None,
 ) -> str:
     """用模板生成完整执行卡。未提供的路径保留占位符，不编造本机目录。"""
-    filled_skill = str(Path(skill_dir)) if skill_dir else PLACEHOLDER_SKILL_DIR
-    filled_root = str(Path(data_root)) if data_root else PLACEHOLDER_DATA_ROOT
+    def _as_card_path(value: str | Path | None, placeholder: str) -> str:
+        # 保留调用方给的斜杠形态，不强行 Path()，避免 Windows 把 /tmp/x 变成 \tmp\x。
+        if not value:
+            return placeholder
+        return os.path.expanduser(str(value).strip())
+
+    filled_skill = _as_card_path(skill_dir, PLACEHOLDER_SKILL_DIR)
+    filled_root = _as_card_path(data_root, PLACEHOLDER_DATA_ROOT)
     if isinstance(day, date):
         filled_day = day.isoformat()
         day_obj = day
@@ -104,7 +110,7 @@ def render_daily_run_card(
         filled_day = day_obj.isoformat()
     filled_zip = PLACEHOLDER_ZIP
     if zip_path:
-        filled_zip = str(Path(str(zip_path).strip().strip('"').strip("'")))
+        filled_zip = os.path.expanduser(str(zip_path).strip().strip('"').strip("'"))
     elif auto_zip:
         found = find_today_wechat_zip(day_obj, environ=environ)
         if found is not None:
@@ -127,8 +133,8 @@ def render_daily_run_card(
 
 def command_print_daily_prompt(args: argparse.Namespace) -> int:
     """打印给 Agent 的完整每日执行卡（纯文本）。不创建目录、不弹窗。"""
-    skill = Path(args.skill_dir).expanduser() if getattr(args, "skill_dir", None) else SKILL_DIR
-    root = Path(args.root).expanduser() if getattr(args, "root", None) else None
+    skill = os.path.expanduser(args.skill_dir) if getattr(args, "skill_dir", None) else SKILL_DIR
+    root = os.path.expanduser(args.root) if getattr(args, "root", None) else None
     day = parse_day(getattr(args, "date", None), root)
     zip_path = getattr(args, "zip", None)
     auto_zip = bool(getattr(args, "auto_zip", False)) and not zip_path

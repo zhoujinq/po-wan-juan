@@ -256,7 +256,7 @@ class RunDailyTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("bili", migrated["added"])
         config = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
-        self.assertEqual(config["version"], "1.2.0")
+        self.assertEqual(config["version"], "1.3.0")
         self.assertIn("daily_loop", config)
         # 迁移不覆盖已有值
         config["feed_format"] = "text"
@@ -267,13 +267,13 @@ class RunDailyTests(unittest.TestCase):
         self.run_daily(self.standard_zip())
         code, doctor = self.call(powanjuan.command_doctor, root=str(self.root), skip_browser=True)
         self.assertEqual(code, 0)
-        self.assertEqual(doctor["version"], "1.2.0")
+        self.assertEqual(doctor["version"], "1.3.0")
         self.assertIn("python", doctor["checks"])
         self.assertIn("yt_dlp", doctor["checks"])
         self.assertIsNotNone(doctor["last_run"])
         self.assertIsNotNone(doctor["failures"])
         code, status = self.call(powanjuan.command_status, root=str(self.root), date="2026-11-28")
-        self.assertEqual(status["version"], "1.2.0")
+        self.assertEqual(status["version"], "1.3.0")
         self.assertEqual(status["extracts"]["count"], 4)
         self.assertIsNotNone(status["last_run"])
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.2.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.3.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -1751,6 +1751,7 @@ def command_daily_summary(args: argparse.Namespace) -> int:
         "videos": counts["videos"], "notes": counts["notes"], "images": images,
         "items_total": len(items), "items_in_range": in_range,
         "excluded_stale": excluded_stale,
+        "data_root": str(root),
         "daily_path": str(root / "daily" / f"{day.isoformat()}.md"),
         "body_status": daily_body_status(root, day),
         "archive_files": archive_files,
@@ -1778,7 +1779,23 @@ def format_duration(seconds: float) -> str:
     return f"{minutes} 分 {rest} 秒" if minutes else f"{rest} 秒"
 
 
-def result_message(summary: dict) -> str:
+def display_daily_path(summary: dict, root: Path | None = None) -> str | None:
+    """展示用日报路径：优先成果夹下「每日日报」目录连接，否则用 summary.daily_path。"""
+    raw = summary.get("daily_path")
+    day = summary.get("date")
+    data_root = root or summary.get("data_root")
+    if not data_root and raw:
+        p = Path(str(raw))
+        if p.parent.name == "daily":
+            data_root = p.parent.parent
+    if data_root and day:
+        human = Path(str(data_root)).parent / "每日日报" / f"{day}.md"
+        if human.exists():
+            return str(human)
+    return str(raw) if raw else None
+
+
+def result_message(summary: dict, root: Path | None = None) -> str:
     """与 show-result.ps1 的 Get-ResultMessage 同一份文案（耗时/时间范围/计数/路径）。"""
     lines = []
     elapsed, agent = summary.get("elapsed_pipeline_seconds"), summary.get("agent_seconds")
@@ -1802,8 +1819,11 @@ def result_message(summary: dict) -> str:
     lines.append(f"去重跳过 {summary.get('messages_dup', 0)} 条")
     if summary.get("body_status") == "placeholder":
         lines.append("正文待 Agent 撰写")
-    if summary.get("daily_path"):
-        lines.append(f"日报：{summary['daily_path']}")
+    shown = display_daily_path(summary, root=root)
+    if shown:
+        lines.append(f"日报：{shown}")
+    lines.append("")
+    lines.append("请选择：查看今日日报（默认） / 打开所在文件夹并复制路径 / 今天先不看。")
     return "\n".join(lines)
 
 
@@ -1825,7 +1845,7 @@ def popup_method(env: dict | None = None) -> str:
 
 def show_result_popup(summary: dict, summary_path: str) -> dict:
     """弹一次「破万卷·今日结果」系统窗；不阻塞 Agent（Windows/macOS 后台拉起）。
-    Windows＝show-result.ps1（点确定打开日报）；macOS＝osascript；Linux＝notify-send；
+    Windows＝show-result.ps1（三选项：查看今日日报／打开所在文件夹并复制路径／今天先不看）；macOS＝osascript；Linux＝notify-send；
     其余（无桌面、CI、远程终端）＝只把同一份文案放进输出 JSON 的 message，由 Agent 原样转给用户。"""
     message = result_message(summary)
     method = popup_method()
@@ -2149,7 +2169,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="v1.1.0 硬性验收：个人认知教练标准（先判断/落到你/一个小动作/无清单无链接/必须有今日材料）")
     validate.set_defaults(func=command_validate_daily)
 
-    finish = sub.add_parser("finish-daily", help="v1.2.0 每日收尾：--strict 验收通过→结果摘要→一次系统弹窗；--give-up 在 3 轮仍不过时弹失败窗")
+    finish = sub.add_parser("finish-daily", help="v1.3.0 每日收尾：--strict 验收通过→结果摘要→一次系统弹窗（三选项）；--give-up 在 3 轮仍不过时弹失败窗")
     finish.add_argument("--root", required=True)
     finish.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
     finish.add_argument("--limit", type=int, default=DAILY_LIMIT)
@@ -2220,7 +2240,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--skip-browser", action="store_true", help="跳过浏览器检测（更快）")
     doctor.set_defaults(func=command_doctor)
 
-    migrate = sub.add_parser("migrate-config", help="补齐 v1.2.0 配置字段与本地画像空白模板（不覆盖已有值/文件）")
+    migrate = sub.add_parser("migrate-config", help="补齐配置字段与本地画像空白模板（不覆盖已有值/文件）")
     migrate.add_argument("--root", required=True)
     migrate.add_argument("--archive-dir", help="落盘存档目录（写入 config.archive_dir；缺省取每用户默认文件）")
     migrate.set_defaults(func=command_migrate_config)

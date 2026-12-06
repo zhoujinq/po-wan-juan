@@ -26,7 +26,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -909,7 +909,7 @@ def command_week(args: argparse.Namespace) -> int:
 
 DAILY_SUMMARY_HEADING_RE = re.compile(r"^##\s*今日摘要\s*$")
 DAILY_SEPARATOR_RE = re.compile(r"^---\s*$")
-NON_BODY_HEADING = "## 以下为非正文信息（今日材料 / 统计 / 降级 / 来源 / 路径）"
+NON_BODY_HEADING = "## 以下为非正文信息"
 
 # 本地画像配置：只放使用者选定的数据目录，空白模板由 init/migrate-config 补建，
 # 已存在绝不覆盖；真实填写内容绝不进公开仓库（仓库只允许虚构示例）。
@@ -942,11 +942,11 @@ DAILY_PLACEHOLDER_BODY = (
 # 绝不回显匹配到的原文。旧格式（无「## 今日摘要」）不查禁用语句；非正文部分不检查。
 FORBIDDEN_BODY_RULES = (
     ("title_marks", re.compile(r"[《》]"),
-     "正文不得出现文章/视频标题（书名号）；标题清单与一句话要点放分隔线后的「今日材料」小节。"),
+     "正文不得出现文章/视频标题（书名号）；标题不放正文，也不再逐条列进非正文（明细在 memory/extracts/）。"),
     ("count_phrase", re.compile(r"共\s*(?:有\s*)?[0-9一二三四五六七八九十百两]+\s*(?:条|篇|个)|今日共|新记录"),
      "正文不堆数量统计（共N条/篇/个、今日共、新记录式计数）；数量统计放分隔线之后的非正文小节。"),
     ("suggest_read", re.compile(r"建议(?:只|先)?(?:精读|细读|略读|二选一|必读)|二选一"),
-     "正文不做新闻摘要式筛选指令（精读/略读/二选一类措辞）；给判断与长进，读哪篇的取舍放「今日材料」。"),
+     "正文不做新闻摘要式筛选指令（精读/略读/二选一类措辞）；给判断与长进。"),
     ("skippable", re.compile(r"可(?:以)?略过|无需处理|可(?:以)?跳过"),
      "正文不写「可略过/无需处理」式交代；没价值的内容直接不提。"),
     ("placeholder", re.compile(re.escape(DAILY_PLACEHOLDER_MARK)),
@@ -962,13 +962,13 @@ ACTION_MARK_RE = re.compile(r"小动作|值得想的问题")
 LEAD_TAKEAWAY_RE = re.compile(r"带走|判断|想明白|最值得|最要紧|一句话")
 STRICT_BODY_RULES = (
     ("bullet_digest", re.compile(r"(?m)^\s*(?:[-*•·]\s|\d+\s*[.、)）]|[①②③④⑤⑥⑦⑧⑨⑩]|\[\d{8}-\d{3}\])"),
-     "正文不能是条目清单/新闻流水账：写成连贯的人话段落；条目清单放「今日材料」。"),
+     "正文不能是条目清单/新闻流水账：写成连贯的人话段落。"),
     ("heading_in_body", re.compile(r"(?m)^\s*#"),
      "正文里不能再出现小标题；正文是一段（或几段）连贯的话。"),
     ("url_in_body", re.compile(r"https?://|www\.", re.IGNORECASE),
-     "正文不放链接；来源链接放分隔线之后的「来源链接」小节。"),
+     "正文不放链接。"),
     ("path_in_body", re.compile(r"[A-Za-z]:\\|(?:^|[\s(（])/(?:home|Users|daily|memory|archive)/"),
-     "正文不放本地路径；路径放分隔线之后的「存档与路径」小节。"),
+     "正文不放本地路径。"),
     ("digest_phrase", re.compile(r"今日要闻|今日速览|新闻摘要|要闻速递|本期|盘点|一句话要点|要点如下|以下是|今天读了|今天转了|今天收藏了"),
      "这是新闻摘要/流水账口吻：破万卷是个人认知教练，正文写判断与长进，不复述读了什么。"),
 )
@@ -1004,7 +1004,7 @@ def strict_body_violations(body: str, fmt: str, rest: str) -> list[dict]:
                     "hint": "只留一个小动作（或一个值得想的问题），多了就成了待办清单。"})
     if not re.search(r"(?m)^\s*(?:\*\*|#+\s*)?今日材料", rest):
         out.append({"rule": "missing_materials", "position": 0,
-                    "hint": "分隔线 --- 之后必须有「今日材料」小节（标题清单与一句话要点），以及统计/降级/来源/路径。"})
+                    "hint": "分隔线 --- 之后必须有「今日材料」小节（三行即可：计数 / 未读与原因 / 明细位置）。"})
     return out
 
 
@@ -1024,8 +1024,9 @@ def writing_brief(root: Path | None = None, kind: str = "daily") -> dict:
             "【待撰写】占位未定稿",
             "大段复制粘贴原文引用",
         ],
-        "non_body": ("标题清单、数量统计、降级说明、来源链接、路径一律放第一条 --- 之后的非正文小节"
-                     "（今日材料 / 统计 / 降级 / 来源 / 路径）。"),
+        "non_body": ("分隔线之后的非正文只有「今日材料」三行：今日计数；未读条目 ID 与原因；"
+                     "明细位置（memory/extracts/<日期>/）。不列逐条标题、一句话要点、亲读建议、"
+                     "来源 URL 与路径清单——这些已在抽取与存档里，重复输出只是浪费 token。"),
         "standard_file": str(SKILL_DIR / "references" / "coach-writing-standard.md"),
         "gold_examples": [str(p) for p in sorted((SKILL_DIR / "references" / "gold").glob("gold-*.md"))],
         "finish_command": ("python scripts/powanjuan.py finish-daily --root <数据目录> --date <YYYY-MM-DD> "
@@ -1353,59 +1354,36 @@ def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict,
     """无人值守时的诚实日摘草稿（第6轮：正文＝占位，材料入非正文）。
 
     脚本不替 Agent 写判断：正文是一行【待撰写】占位（validate-daily 的 placeholder
-    规则判为不合格，保证未定稿不会被当成最终日报）。标题清单与每条一句话要点放
-    「今日材料」小节；统计/降级/来源/路径照旧。Agent 须先读 profile/coach-profile.json，
-    按「个人认知教练」写法（先判断→与你的关系→最多一个小动作）撰写正文后交付。
+    规则判为不合格，保证未定稿不会被当成最终日报）。非正文只写三行「今日材料」：
+    今日计数、未读条目与原因、明细位置。逐条标题、一句话要点、亲读建议、来源 URL、
+    路径清单一律不写——同样的信息已在 memory/extracts/ 与 archive/ 里，重复输出只是浪费。
+    Agent 须先读 profile/coach-profile.json 与 memory/extracts/ 下全部抽取，按
+    「个人认知教练」写法（先判断→与你的关系→最多一个小动作）撰写正文后交付。
     """
 
-    def material_line(entry: dict) -> str:
-        kind = entry.get("type")
-        title = (entry.get("title") or ("用户随笔" if kind == "note" else "无标题")).strip()[:40]
-        carrier = entry.get("carrier") or kind or "链接"
-        status = str(entry.get("status") or "状态未知")
-        text = str(entry.get("text") or "").strip()
-        if text:
-            point = re.split(r"(?<=[。！？!?])", text, maxsplit=1)[0].strip()[:60]
-        else:
-            point = "无机器可读文本（待识图/字幕/附件解析）"
-        if point and point[-1] not in "。！？!?":
-            point += "。"
-        worth = "候选（全文已读，供撰写正文时取舍）" if status.startswith("全文已读") else f"暂不（{status}）"
-        return f"- [{entry.get('id', '?')}] 《{title}》（{carrier}｜{status}）：{point}亲读：{worth}"
-
-    materials = "\n".join(material_line(e) for e in extracts) or "- 今天没有条目。"
-    sources = "\n".join(
-        f"- [{e['id']}] 《{(e.get('title') or '无标题').strip()[:40]}》（{e.get('status', '')}）：{e.get('source', '')}"
-        for e in extracts if str(e.get("status", "")).startswith("全文已读")
-    ) or "- 今天没有完整抽取的条目。"
-    degraded = "\n".join(
-        f"- [{e['id']}] {e.get('needs_action')}：开启端口/登录后重跑 run-daily 可补全。"
-        for e in extracts if e.get("needs_action")
-    ) or "- 本次无降级。"
-    paths = paths or {}
-    daily_path = paths.get("daily", str(root / "daily" / f"{day.isoformat()}.md"))
-    log_path = paths.get("log", str(root / "logs"))
-    failures_path = paths.get("failures", str(root / "state" / f"failures-{day.isoformat()}.json"))
-    extracts_dir = paths.get("extracts", str(root / "memory" / "extracts" / day.isoformat()))
-    evidence_dir = paths.get("evidence", str(root / "archive" / day.isoformat()))
+    read_ok = ("全文已读", "用户原文", "已看画面")
+    counts: dict[str, int] = {}
+    unread: dict[str, list[str]] = {}
+    for entry in extracts:
+        status = str(entry.get("status") or "状态未知").strip()
+        key = status.split("（")[0].strip() or "状态未知"
+        counts[key] = counts.get(key, 0) + 1
+        if not status.startswith(read_ok):
+            raw = str(entry.get("needs_action") or entry.get("limits") or status).strip()
+            reason = re.split(r"[（(：:，,；;。\n]", raw)[0].strip()[:24] or status
+            short_id = re.sub(r"^\d{8}-", "", str(entry.get("id", "?")))
+            unread.setdefault(reason, []).append(short_id)
+    count_line = "、".join(f"{k} {v}" for k, v in counts.items()) or "无条目"
+    unread_line = "；".join(f"{'/'.join(ids)}（{why}）" for why, ids in unread.items()) or "无"
     return (
         f"# 破万卷日报 {day.isoformat()}\n\n## 今日摘要\n\n{DAILY_PLACEHOLDER_BODY}\n\n---\n\n"
         f"{NON_BODY_HEADING}\n\n"
-        "**今日材料（标题清单与一句话要点；正文不引用标题）**\n" + materials + "\n\n"
-        "**统计（仅本次投喂）**\n"
-        f"- 收到 {stats['total']} 条；唯一 {stats['unique']} 条；重复跳过 {stats['duplicate']} 条\n"
-        f"- 完整抽取 {stats['read']} 条；失败 {stats['failed']} 条\n"
-        f"- 脚本处理耗时 {stats['elapsed']} 秒\n\n"
-        "**降级说明**\n" + degraded + "\n\n"
-        "**来源链接**\n" + sources + "\n\n"
-        "**存档与路径**\n"
-        f"- 日报：{daily_path}\n"
-        f"- 日志：{log_path}\n"
-        f"- 失败清单：{failures_path}\n"
-        f"- 抽取：{extracts_dir}\n"
-        f"- 证据：{evidence_dir}\n"
-        "- 本草稿由 run-daily 自动生成：正文为占位（draft_is_placeholder=true），须由 Agent 先读 "
-        "profile/coach-profile.json，按「个人认知教练」写法撰写正文并通过 validate-daily 后交付；不覆盖已存在的日报。\n"
+        "**今日材料**\n"
+        f"- 今日 {len(extracts)} 条：{count_line}。\n"
+        f"- 未读：{unread_line}。\n"
+        f"- 逐条抽取见 memory/extracts/{day.isoformat()}/；原始聊天与证据见 inbox/ 与 archive/。\n\n"
+        "本草稿由 run-daily 自动生成：正文为占位，须由 Agent 先读 profile/coach-profile.json 与 "
+        f"memory/extracts/{day.isoformat()}/ 全部抽取，撰写正文并通过 validate-daily 后才交付。\n"
     )
 
 

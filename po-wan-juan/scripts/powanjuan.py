@@ -26,7 +26,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -1843,21 +1843,70 @@ def popup_method(env: dict | None = None) -> str:
     return "stdout"
 
 
+def popup_window_visible(title: str) -> bool:
+    """Windows：桌面上是否存在标题包含 title 的可见顶层窗口（弹窗落地校验用）。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        proc_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        found: list[int] = []
+
+        def _cb(hwnd, _lparam):
+            if user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    if title in buf.value:
+                        found.append(hwnd)
+            return True
+
+        user32.EnumWindows(proc_type(_cb), 0)
+        return bool(found)
+    except Exception:
+        return False
+
+
 def show_result_popup(summary: dict, summary_path: str) -> dict:
     """弹一次「破万卷·今日结果」系统窗；不阻塞 Agent（Windows/macOS 后台拉起）。
     Windows＝show-result.ps1（三选项：查看今日日报／打开所在文件夹并复制路径／今天先不看）；macOS＝osascript；Linux＝notify-send；
     其余（无桌面、CI、远程终端）＝只把同一份文案放进输出 JSON 的 message，由 Agent 原样转给用户。"""
     message = result_message(summary)
     method = popup_method()
-    info = {"method": method, "title": POPUP_TITLE, "message": message, "shown": False}
+    info = {"method": method, "title": POPUP_TITLE, "message": message, "shown": False, "verified": False}
     try:
         if method == "windows":
             script = Path(__file__).resolve().parent / "show-result.ps1"
             engine = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            subprocess.Popen([str(engine), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-                              "-SummaryPath", summary_path], creationflags=flags)
-            info["shown"] = True
+            # 只用 CREATE_NEW_PROCESS_GROUP。实测带 DETACHED_PROCESS 时，show-result.ps1 的 WinForms
+            # 宿主进程会在几秒内自行退出、窗口从不出现，而 Popen 不报错——旧版因此长期误报 shown=true。
+            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            proc = subprocess.Popen([str(engine), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                                     "-SummaryPath", summary_path], creationflags=flags)
+            info["pid"] = proc.pid
+            # 落地校验：窗口真的出现在桌面上才算 shown；否则退回 stdout，由 Agent 把文案转给用户
+            deadline = time.time() + 12.0
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    break
+                if popup_window_visible(POPUP_TITLE):
+                    info["shown"] = True
+                    info["verified"] = True
+                    break
+                time.sleep(0.4)
+            if not info["shown"]:
+                if proc.poll() is None:
+                    with contextlib.suppress(Exception):
+                        proc.kill()
+                info.update({
+                    "method": "stdout",
+                    "shown": False,
+                    "verified": False,
+                    "error": "结果窗未在 12 秒内出现在桌面（进程已退出或窗口不可见），已退回 stdout 文案",
+                })
         elif method == "macos":
             esc = message.replace("\\", "\\\\").replace('"', '\\"')
             subprocess.Popen(["osascript", "-e",

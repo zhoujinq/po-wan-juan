@@ -73,12 +73,45 @@ class ArticleParser(HTMLParser):
             self.text_parts.append(data)
 
 
+def _unescape_js_string(raw: str) -> str:
+    def rep(match: re.Match) -> str:
+        if match.group(1) == "x":
+            return chr(int(match.group(2), 16))
+        char = match.group(3)
+        return {"n": "\n", "r": "\r", "t": "\t", "'": "'", '"': '"', "\\": "\\"}.get(char, char)
+
+    return re.sub(r"\\(x)([0-9a-fA-F]{2})|\\(.)", rep, raw)
+
+
+def extract_wechat_page_content(html: str) -> str:
+    """微信「文字页/图片消息页」的正文不在 HTML 正文区，而在 cgiDataNew 的 JS 数据里。
+
+    这类页面（appmsg_type 10002 等）HTML 里没有 js_content 富文本，只有
+    text_page_info.content / content_noencode 字符串；不解析就会被误判成「只有标题」。
+    """
+    patterns = (
+        r"text_page_info:\s*\{\s*content:\s*'((?:[^'\\]|\\.)*)'",
+        r"content_noencode:\s*'((?:[^'\\]|\\.)*)'",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, html)
+        if match:
+            text = _unescape_js_string(match.group(1)).strip()
+            if len(text) >= 20:
+                return text
+    return ""
+
+
 def parse_article_html(html: str, base_url: str = "") -> dict:
     parser = ArticleParser()
     parser.feed(html)
     title = (parser.og_title or "".join(parser.title_parts)).strip()
     text = re.sub(r"[ \t\u00a0]+", " ", "".join(parser.text_parts))
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if len(text) < 20:
+        fallback = extract_wechat_page_content(html)
+        if len(fallback) > len(text):
+            text = fallback
     images = [urljoin(base_url, url) for url in dict.fromkeys(parser.images)]
     return {"title": title, "text": text, "images": images}
 

@@ -150,7 +150,7 @@ class RunDailyTests(unittest.TestCase):
         self.assertFalse(result["daily_valid"])
         self.assertTrue(result["draft_is_placeholder"])
         self.assertIn("writing_brief", result)
-        self.assertIn("https://example.com/a", daily.read_text(encoding="utf-8"))
+        self.assertIn("- 今日 4 条：", daily.read_text(encoding="utf-8"))
         log_text = Path(result["log"]).read_text(encoding="utf-8")
         self.assertIn("预算报告", log_text)
         self.assertIn("run-daily 结束", log_text)
@@ -256,7 +256,7 @@ class RunDailyTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("bili", migrated["added"])
         config = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
-        self.assertEqual(config["version"], "1.3.0")
+        self.assertEqual(config["version"], powanjuan.VERSION)
         self.assertIn("daily_loop", config)
         # 迁移不覆盖已有值
         config["feed_format"] = "text"
@@ -267,13 +267,13 @@ class RunDailyTests(unittest.TestCase):
         self.run_daily(self.standard_zip())
         code, doctor = self.call(powanjuan.command_doctor, root=str(self.root), skip_browser=True)
         self.assertEqual(code, 0)
-        self.assertEqual(doctor["version"], "1.3.0")
+        self.assertEqual(doctor["version"], powanjuan.VERSION)
         self.assertIn("python", doctor["checks"])
         self.assertIn("yt_dlp", doctor["checks"])
         self.assertIsNotNone(doctor["last_run"])
         self.assertIsNotNone(doctor["failures"])
         code, status = self.call(powanjuan.command_status, root=str(self.root), date="2026-11-28")
-        self.assertEqual(status["version"], "1.3.0")
+        self.assertEqual(status["version"], powanjuan.VERSION)
         self.assertEqual(status["extracts"]["count"], 4)
         self.assertIsNotNone(status["last_run"])
 

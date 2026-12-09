@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""破万卷 v1.3.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.4.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
 import argparse
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import contextlib
 import hashlib
@@ -26,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -428,10 +430,23 @@ FRONTMATTER_RE = re.compile(r"\A---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
 TEXT_SUFFIXES = {".md", ".txt"}
 
 
+# v1.4.0：只能在 App 里打开的内页（如支付宝/蚂蚁财富小程序分享页）：网页端只有启动页占位图，
+# 抓了也没有内容，单列「需人工（App内页）」，不算未读。
+APP_PAGE_HOSTS = ("klv5qu.com", "render.alipay.com", "ds.alipay.com", "m.tb.cn")
+APP_PAGE_PARAM_RE = re.compile(r"[?&](?:appid=\d+.*(?:startmultapp|appcleartop)|(?:startmultapp|appcleartop)=.*appid=\d+)")
+
+
+def is_app_inner_page(low: str) -> bool:
+    host = re.sub(r"^https?://", "", low).split("/")[0]
+    return any(host == h or host.endswith("." + h) for h in APP_PAGE_HOSTS) or bool(APP_PAGE_PARAM_RE.search(low))
+
+
 def classify_url(value: str) -> str:
     low = value.lower()
     if "mp.weixin.qq.com" in low:
         return "公众号图文/纯图" if "t=pages/image_detail" in low else "公众号文章"
+    if is_app_inner_page(low):
+        return "App内页"
     if "bilibili.com" in low or "b23.tv" in low:
         return "B站视频"
     if "channels.weixin.qq.com" in low:
@@ -656,6 +671,9 @@ def command_ingest_zip(args: argparse.Namespace) -> int:
         rel = path.relative_to(extract_dir).as_posix()
         norm = normalize_path(rel)
         if norm in referenced or any(norm.endswith("/" + ref) or ref.endswith("/" + norm) for ref in referenced):
+            continue
+        # v1.4.0：聊天里写的是「附件/图.jpg」、zip 里却在子目录时按文件名认作同一张，避免一图两条
+        if Path(norm).name in {Path(ref).name for ref in referenced}:
             continue
         seq += 1
         new_items.append({
@@ -1112,6 +1130,9 @@ def command_validate_daily(args: argparse.Namespace) -> int:
     strict = bool(getattr(args, "strict", False))
     if strict:
         violations.extend(strict_body_violations(body, fmt, daily_rest(text)))
+        located = daily_file_root_day(path)
+        if located:  # v1.4.0：多模态硬门槛——下载到的图都要有看图记录
+            violations.extend(image_view_violations(*located))
     ok = not (too_long or empty or violations)
     result = {
         "ok": ok,
@@ -1218,6 +1239,50 @@ def bili_settings(root: Path, config: dict) -> dict:
     return bili
 
 
+# ---- v1.4.0：状态分类（单一信源）。脚本定标签，Agent 不改「今日材料」 ----
+EXTRACT_SCHEMA = 2
+STATUS_VERIFY_WALL = "需人工（验证墙）"
+STATUS_APP_PAGE = "需人工（App内页）"
+STATUS_CHANNELS = "需人工（视频号）"
+STATUS_IMAGE_PENDING = "待看图"
+STATUS_IMAGE_VIEWED = "已看画面"
+STATUS_DELETED = "内容已删除"
+STATUS_DUPLICATE = "重复"
+MANUAL_PREFIX = "需人工"
+READ_OK_PREFIXES = ("全文已读", "用户原文", STATUS_IMAGE_VIEWED)
+NOT_UNREAD_PREFIXES = READ_OK_PREFIXES + (STATUS_DUPLICATE, MANUAL_PREFIX, STATUS_DELETED)
+SHORT_TEXT_CHARS = 200  # 正文少于此且有图：意思主要在图里，要逐张看
+MAX_IMAGES_PER_ITEM = 60
+IMAGE_DESC_MIN = 4
+IMAGE_DESC_PLACEHOLDER_RE = re.compile(r"^(?:未看|没看|略|无|图片|图|待看|todo|n/?a|-+|\.+)$", re.IGNORECASE)
+
+
+def status_category(status: str) -> str:
+    """把具体状态归到「今日材料」的计数类别。"""
+    status = (status or "状态未知").strip()
+    if status.startswith(MANUAL_PREFIX):
+        return status.split("｜")[0]
+    return status.split("（")[0].split("｜")[0].strip() or "状态未知"
+
+
+def is_unread(entry: dict) -> bool:
+    status = str(entry.get("status") or "").strip()
+    if not status.startswith(NOT_UNREAD_PREFIXES):
+        return True
+    return bool(pending_image_files(entry))
+
+
+def pending_image_files(entry: dict) -> list[str]:
+    """该条还没记录看图描述的图片（each=逐张；batch=整组一条说明）。"""
+    images = entry.get("images") or []
+    if not images:
+        return []
+    mode = entry.get("image_review") or "each"
+    if mode == "batch":
+        return [] if str(entry.get("image_batch_note") or "").strip() else [Path(i["file"]).name for i in images]
+    return [Path(i["file"]).name for i in images if not str(i.get("desc") or "").strip()]
+
+
 def extract_path(root: Path, day: date, item_id: str) -> Path:
     return root / "memory" / "extracts" / day.isoformat() / f"{item_id}.json"
 
@@ -1241,8 +1306,12 @@ def write_extract(root: Path, day: date, item: dict, payload: dict) -> Path:
         "limits": payload.get("limits", ""),
         "extracted_at": datetime.now(timezone.utc).isoformat(),
     }
+    record["extract_schema"] = EXTRACT_SCHEMA
     for key in ("subtitle_level", "subtitle_lan", "subtitle_chars", "subtitle_source",
-                "first_id", "error", "needs_action", "login_path"):
+                "first_id", "error", "needs_action", "login_path",
+                "images", "image_review", "image_batch_note", "images_failed", "images_skipped_small",
+                "images_truncated", "contact_sheet", "needs_manual", "manual_reason", "page_status",
+                "chksm_missing", "picture_page", "retryable"):
         if key in payload:
             record[key] = payload[key]
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -1263,17 +1332,35 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
         }
     if kind in ("image", "file"):
         rel = item.get("path", "")
-        abs_path = root / "inbox" / day.isoformat() / "解压" / rel
+        abs_path = resolve_attachment(root, day, rel)
+        if item.get("carrier") == "贴图" or Path(rel).suffix.lower() in IMAGE_FILE_SUFFIXES:
+            if abs_path is None:
+                return {
+                    "status": "无法访问", "tool": "run-daily（登记附件）", "text": "",
+                    "evidence": [f"附件相对路径 {rel}"], "evidence_files": [],
+                    "limits": "聊天里有图片标记，但导出 zip 里没有这张图（导出时未勾选附件或图片未下载）。",
+                }
+            return {
+                "status": STATUS_IMAGE_PENDING, "tool": "run-daily（登记贴图，待宿主看图）",
+                "text": "",
+                "evidence": [f"附件相对路径 {rel}"],
+                "evidence_files": [str(abs_path)],
+                "images": [{"index": 1, "file": str(abs_path), "desc": ""}],
+                "image_review": "each",
+                "limits": "须宿主用看图能力逐张看并用 record-view 记下画面描述；finish-daily 未看全不通过。",
+            }
         return {
             "status": "未读全文", "tool": "run-daily（登记附件）",
             "text": "",
             "evidence": [f"附件相对路径 {rel}"],
-            "evidence_files": [str(abs_path)] if abs_path.exists() else [],
-            "limits": "脚本无视觉/文件解析能力：待宿主 Agent 识图或按范围抽取；原件已归档。",
+            "evidence_files": [str(abs_path)] if abs_path else [],
+            "limits": "脚本不解析该类文件：待宿主 Agent 按范围抽取；原件已归档。",
         }
     if kind == "link":
         url = item.get("url", "")
-        carrier = item.get("carrier", "")
+        # v1.4.0：按当前规则重新判定载体（旧条目清单里的载体可能是旧规则判的）
+        carrier = classify_url(url) if url else item.get("carrier", "")
+        item["carrier"] = carrier
         if carrier == "B站视频":
             bili = bili_settings(root, config)
             profile = Path(bili["profile_dir"]) if bili.get("profile_dir") else None
@@ -1326,27 +1413,101 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
             }
         if carrier == "视频号":
             return {
-                "status": "无法访问", "tool": "run-daily（载体判定）",
+                "status": STATUS_CHANNELS, "tool": "run-daily（载体判定）",
                 "text": "", "evidence": [url], "evidence_files": [],
-                "limits": "视频号链接通常只能在微信内打开；请使用者提供录屏或视频文件。",
+                "needs_manual": url, "manual_reason": "视频号只能在微信内打开",
+                "limits": "视频号链接只能在微信内打开；请在微信里看一次，或提供录屏/视频文件后重跑。",
+            }
+        if carrier == "App内页":
+            return {
+                "status": STATUS_APP_PAGE, "tool": "run-daily（载体判定）",
+                "text": "", "evidence": [url], "evidence_files": [],
+                "needs_manual": url, "manual_reason": "App 内页，网页端只有启动页占位",
+                "limits": "App 内页（小程序/金融 App 分享页）网页端打不开内容；请在对应 App 里看一次，或截图转给自己。",
             }
         html = fa.fetch_html(url, timeout=int(item_timeout))
         parsed = fa.parse_article_html(html, url)
+        page = parsed.get("page_status") or "ok"
         evidence_dir.mkdir(parents=True, exist_ok=True)
         (evidence_dir / "raw.html").write_text(html, encoding="utf-8")
         (evidence_dir / "text.txt").write_text(parsed["title"] + "\n\n" + parsed["text"], encoding="utf-8")
         (evidence_dir / "images.json").write_text(json.dumps(parsed["images"], ensure_ascii=False, indent=2), encoding="utf-8")
-        has_text = bool(parsed["text"].strip())
-        return {
-            "status": "全文已读" if has_text else "仅摘要",
+        base = {
             "tool": "fetch_article.py（标准库）",
             "title": parsed["title"] or item.get("title", ""),
-            "text": parsed["text"],
-            "evidence": [f"正文 {len(parsed['text'])} 字；图 {len(parsed['images'])} 张；raw.html 已归档"],
+            "page_status": page,
             "evidence_files": [str(evidence_dir / "raw.html"), str(evidence_dir / "text.txt")],
-            "limits": "" if has_text else "页面无可抽正文（可能登录墙/纯图帖）；未看画面。",
         }
+        if page == "verify_wall":
+            missing = "mp.weixin.qq.com" in url.lower() and "chksm=" not in url
+            return {**base,
+                    "status": STATUS_VERIFY_WALL, "text": "",
+                    "evidence": ["微信返回「环境异常/去验证」页：0 字 0 图（未绕过验证）"],
+                    "needs_manual": url, "chksm_missing": missing,
+                    "retryable": not missing,
+                    "manual_reason": "链接缺 chksm 签名，微信要求验证" if missing else "微信要求验证（可能是访问过快）",
+                    "limits": ("微信对这条链接返回验证页（脚本不绕过验证）：请在电脑或手机微信里点开一次；"
+                               "想补进今天的日报，可在微信里打开后用「复制链接」重新转给自己（新链接带签名），再重跑 run-daily。")}
+        if page == "deleted":
+            return {**base, "status": STATUS_DELETED, "text": "",
+                    "evidence": ["页面提示内容已删除/违规不可见"],
+                    "limits": "原文已被删除或不可见，无人能读到；不算未读。"}
+        text = parsed["text"].strip()
+        image_urls = parsed.get("content_images") or parsed.get("images") or []
+        downloaded = {"files": [], "failed": [], "skipped_small": 0, "truncated": 0}
+        downloader = getattr(fa, "download_images", None)
+        if image_urls and downloader is not None:
+            downloaded = downloader(image_urls, evidence_dir / "images", url,
+                                    max_images=int(config.get("max_images_per_item", MAX_IMAGES_PER_ITEM)),
+                                    workers=int(config.get("image_workers", 6)),
+                                    timeout=min(30, max(5, int(item_timeout / 3))))
+        files = downloaded["files"]
+        images = [{"index": f["index"], "file": f["file"], "url": f["url"], "desc": ""} for f in files]
+        image_first = carrier in IMAGE_TEXT_CARRIERS or parsed.get("picture_page") or len(text) < SHORT_TEXT_CHARS
+        payload = {**base, "text": parsed["text"], "images": images,
+                   "images_failed": len(downloaded["failed"]),
+                   "images_skipped_small": downloaded["skipped_small"],
+                   "images_truncated": downloaded["truncated"],
+                   "picture_page": bool(parsed.get("picture_page")),
+                   "evidence": [f"正文 {len(text)} 字；图 {len(image_urls)} 张，已下载 {len(files)} 张"
+                                f"（失败 {len(downloaded['failed'])}，过小跳过 {downloaded['skipped_small']}）；raw.html 已归档"]}
+        if files:
+            payload["image_review"] = "each" if image_first else "batch"
+            sheet_maker = getattr(fa, "make_contact_sheet", None)
+            if sheet_maker is not None and len(files) > 1:
+                sheet = sheet_maker([f["file"] for f in files], evidence_dir / "images" / "contact-sheet.jpg")
+                if sheet:
+                    payload["contact_sheet"] = sheet
+        if image_first and files:
+            payload["status"] = STATUS_IMAGE_PENDING
+            payload["limits"] = "意思主要在图里：须逐张看图并用 record-view 记画面描述（图里有字要抄出来）。"
+        elif text:
+            payload["status"] = "全文已读"
+            payload["limits"] = ("" if not files else
+                                 "正文已读；配图已下载，须看一遍并用 record-view --batch 记一句整组画面说明。")
+        else:
+            payload["status"] = "仅摘要"
+            failed_note = f"图片 {len(downloaded['failed'])} 张下载失败；" if downloaded["failed"] else ""
+            payload["limits"] = f"页面无可抽正文且无可下载的图（{failed_note}可能登录墙/动态渲染）。"
+        return payload
     return {"status": "未读全文", "text": "", "limits": f"未知条目类型 {kind}"}
+
+
+IMAGE_FILE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic"}
+
+
+def resolve_attachment(root: Path, day: date, rel: str) -> Path | None:
+    """附件在解压目录里的真实位置：先按相对路径，再按文件名在解压目录里找（导出常把图放子目录）。"""
+    base = root / "inbox" / day.isoformat() / "解压"
+    direct = base / rel
+    if direct.is_file():
+        return direct
+    name = Path(rel).name
+    if name and base.is_dir():
+        for candidate in base.rglob(name):
+            if candidate.is_file():
+                return candidate
+    return None
 
 
 def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict,
@@ -1361,30 +1522,115 @@ def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict,
     「个人认知教练」写法（先判断→与你的关系→最多一个小动作）撰写正文后交付。
     """
 
-    read_ok = ("全文已读", "用户原文", "已看画面")
-    counts: dict[str, int] = {}
-    unread: dict[str, list[str]] = {}
-    for entry in extracts:
-        status = str(entry.get("status") or "状态未知").strip()
-        key = status.split("（")[0].strip() or "状态未知"
-        counts[key] = counts.get(key, 0) + 1
-        if not status.startswith(read_ok):
-            raw = str(entry.get("needs_action") or entry.get("limits") or status).strip()
-            reason = re.split(r"[（(：:，,；;。\n]", raw)[0].strip()[:24] or status
-            short_id = re.sub(r"^\d{8}-", "", str(entry.get("id", "?")))
-            unread.setdefault(reason, []).append(short_id)
-    count_line = "、".join(f"{k} {v}" for k, v in counts.items()) or "无条目"
-    unread_line = "；".join(f"{'/'.join(ids)}（{why}）" for why, ids in unread.items()) or "无"
     return (
         f"# 破万卷日报 {day.isoformat()}\n\n## 今日摘要\n\n{DAILY_PLACEHOLDER_BODY}\n\n---\n\n"
-        f"{NON_BODY_HEADING}\n\n"
-        "**今日材料**\n"
-        f"- 今日 {len(extracts)} 条：{count_line}。\n"
-        f"- 未读：{unread_line}。\n"
-        f"- 逐条抽取见 memory/extracts/{day.isoformat()}/；原始聊天与证据见 inbox/ 与 archive/。\n\n"
-        "本草稿由 run-daily 自动生成：正文为占位，须由 Agent 先读 profile/coach-profile.json 与 "
-        f"memory/extracts/{day.isoformat()}/ 全部抽取，撰写正文并通过 validate-daily 后才交付。\n"
+        + materials_section(day, extracts, draft=True)
     )
+
+
+def _short_id(entry: dict) -> str:
+    return re.sub(r"^\d{8}-", "", str(entry.get("id", "?")))
+
+
+def materials_section(day: date, extracts: list[dict], draft: bool = False) -> str:
+    """「今日材料」由脚本按抽取状态生成（v1.4.0 单一信源）：Agent 不手写标签，
+    run-daily / record-view / finish-daily 每次都按 memory/extracts 重算覆盖。
+
+    - 计数按状态类别；
+    - 未读只算真正没读到的（含还没看的图）；
+    - 需人工（验证墙/App内页/视频号）、重复、内容已删除不算未读，单列；需人工附链接，方便点开一次。
+    """
+    extracts = sorted(extracts, key=lambda e: str(e.get("id", "")))
+    counts: dict[str, int] = {}
+    unread: dict[str, list[str]] = {}
+    manual: list[dict] = []
+    duplicates: list[str] = []
+    deleted: list[str] = []
+    for entry in extracts:
+        status = str(entry.get("status") or "状态未知").strip()
+        pending = pending_image_files(entry)
+        key = STATUS_IMAGE_PENDING if (pending and status.startswith(READ_OK_PREFIXES)) else status_category(status)
+        counts[key] = counts.get(key, 0) + 1
+        sid = _short_id(entry)
+        if status.startswith(MANUAL_PREFIX):
+            manual.append(entry)
+        elif status.startswith(STATUS_DUPLICATE):
+            first = str(entry.get("first_id") or "")
+            if first and first.startswith(day.strftime("%Y%m%d")):
+                duplicates.append(f"{sid}（同 {_short_id({'id': first})}）")
+            elif re.match(r"^\d{8}-\d{3}$", first):
+                duplicates.append(f"{sid}（同 {first[4:6]}-{first[6:8]} 的 {first[9:]}）")
+            else:
+                duplicates.append(sid)
+        elif status.startswith(STATUS_DELETED):
+            deleted.append(sid)
+        elif is_unread(entry):
+            if pending:
+                unread.setdefault("还没看图", []).append(f"{sid}·{len(pending)}张")
+                continue
+            raw = str(entry.get("needs_action") or entry.get("limits") or status).strip()
+            reason = re.split(r"[（(：:，,；;。\n]", raw)[0].strip()[:24] or status
+            unread.setdefault(reason, []).append(sid)
+    count_line = "、".join(f"{k} {v}" for k, v in counts.items()) or "无条目"
+    unread_line = "；".join(f"{'/'.join(ids)}（{why}）" for why, ids in unread.items()) or "无"
+    lines = [
+        f"{NON_BODY_HEADING}\n",
+        "**今日材料**",
+        f"- 今日 {len(extracts)} 条：{count_line}。",
+        f"- 未读：{unread_line}。",
+    ]
+    others = []
+    if duplicates:
+        others.append("重复 " + "、".join(duplicates))
+    if deleted:
+        others.append("原文已删除 " + "/".join(deleted))
+    if manual:
+        groups: dict[str, list[str]] = {}
+        for entry in manual:
+            groups.setdefault(str(entry.get("status")).replace(MANUAL_PREFIX, "").strip("（）"), []).append(_short_id(entry))
+        others.append("需你手动打开 " + "；".join(f"{k} {'/'.join(v)}" for k, v in groups.items()))
+    if others:
+        lines.append(f"- 不算未读：{'；'.join(others)}。")
+    if manual:
+        lines.append("- 需你点开一次的链接（微信/对应 App 里打开即可；想补进日报就在微信里「复制链接」重新转给自己再重跑）：")
+        for entry in manual:
+            link = str(entry.get("needs_manual") or entry.get("source") or "")
+            lines.append(f"  - {_short_id(entry)} {link}")
+    lines.append(f"- 逐条抽取见 memory/extracts/{day.isoformat()}/；原始聊天与证据（含已下载图片）见 inbox/ 与 archive/。")
+    text = "\n".join(lines) + "\n"
+    if draft:
+        text += ("\n本草稿由 run-daily 自动生成：正文为占位，须由 Agent 先逐张看完待看图（record-view 记描述），"
+                 f"再读 profile/coach-profile.json 与 memory/extracts/{day.isoformat()}/ 全部抽取，撰写正文并通过 finish-daily 后才交付。"
+                 "「今日材料」由脚本按抽取状态生成，不要手改。\n")
+    return text
+
+
+def load_day_extracts(root: Path, day: date) -> list[dict]:
+    out = []
+    for path in sorted((root / "memory" / "extracts" / day.isoformat()).glob("*.json")):
+        try:
+            out.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return out
+
+
+def refresh_daily_materials(root: Path, day: date, final: bool = False) -> bool:
+    """按最新抽取重写日报的非正文（正文原样保留）。返回是否改动。旧格式/无非正文标题不动。"""
+    path = root / "daily" / f"{day.isoformat()}.md"
+    if not path.is_file():
+        return False
+    text = path.read_text(encoding="utf-8-sig")
+    index = text.find(NON_BODY_HEADING)
+    if index < 0:
+        return False
+    body_status = "placeholder" if DAILY_PLACEHOLDER_MARK in text[:index] else "final"
+    draft = not final and body_status == "placeholder"
+    updated = text[:index] + materials_section(day, load_day_extracts(root, day), draft=draft)
+    if updated != text:
+        path.write_text(updated, encoding="utf-8")
+        return True
+    return False
 
 
 def command_run_daily(args: argparse.Namespace) -> int:
@@ -1472,31 +1718,47 @@ def command_run_daily(args: argparse.Namespace) -> int:
                 "limits": "",
             })
 
-    # ④ 逐条抽取：已完成跳过（幂等/续跑），单条失败隔离，预算用尽即停
+    # ④ 逐条抽取：已完成跳过（幂等/续跑），单条失败隔离，预算用尽即停。
+    # v1.4.0：网页/公众号并行抓取（fetch_workers，默认 4），B站与附件串行；验证墙且带签名的条目
+    # 视为可重试（多半是访问过快），本轮末尾串行补抓一次，重跑也会再试。
     processed = skipped_done = failed = pending = 0
+    force = bool(getattr(args, "force", False))
+    lock = threading.Lock()
+    todo_ids: list[str] = []
     for item_id in process_ids:
         item = by_id.get(item_id)
         if item is None:
             continue
         target = extract_path(root, day, item_id)
         prior = run_state["items"].get(item_id, {})
-        if target.exists() and prior.get("status") != "failed":
+        if target.exists() and not force and prior.get("status") not in ("failed", "retry"):
             skipped_done += 1
             run_state["items"][item_id] = {"status": "done", "seconds": prior.get("seconds", 0), "resumed": True}
             continue
+        todo_ids.append(item_id)
+
+    def run_one(item_id: str, retry_round: bool = False) -> None:
+        nonlocal processed, failed, pending
+        item = by_id[item_id]
         if time.monotonic() - started > budget:
-            pending += 1
-            run_state["items"][item_id] = {"status": "pending"}
-            continue
+            with lock:
+                pending += 1
+                run_state["items"][item_id] = {"status": "pending"}
+            return
         item_started = time.monotonic()
         try:
             payload = extract_one_item(root, day, item, config, item_timeout, fa, bc)
             write_extract(root, day, item, payload)
             seconds = round(time.monotonic() - item_started, 2)
-            run_state["items"][item_id] = {"status": "done", "seconds": seconds}
-            processed += 1
-            extra = f" level={payload['subtitle_level']} lan={payload.get('subtitle_lan')}" if "subtitle_level" in payload else ""
-            logger.log(f"{item_id} {item.get('type')} {item.get('carrier', '')} → {payload['status']}{extra} {seconds}s")
+            with lock:
+                state = "retry" if payload.get("retryable") else "done"
+                run_state["items"][item_id] = {"status": state, "seconds": seconds}
+                if not retry_round:
+                    processed += 1
+                extra = f" level={payload['subtitle_level']} lan={payload.get('subtitle_lan')}" if "subtitle_level" in payload else ""
+                imgs = f" 图{len(payload.get('images') or [])}" if payload.get("images") else ""
+                logger.log(f"{item_id} {item.get('type')} {item.get('carrier', '')} → {payload['status']}{extra}{imgs} {seconds}s"
+                           + ("（重试轮）" if retry_round else ""))
         except Exception as exc:  # 单条失败隔离：不影响其余条目
             seconds = round(time.monotonic() - item_started, 2)
             error = f"{type(exc).__name__}: {exc}"
@@ -1505,10 +1767,37 @@ def command_run_daily(args: argparse.Namespace) -> int:
                 "error": error, "evidence": [item.get("url") or item.get("path") or ""],
                 "limits": "单条失败已隔离；重跑 run-daily 会重试本条。",
             })
-            run_state["items"][item_id] = {"status": "failed", "seconds": seconds, "error": error}
-            failed += 1
-            logger.log(f"{item_id} {item.get('type')} {item.get('carrier', '')} → 失败（已隔离）：{error} {seconds}s")
-        save_state()
+            with lock:
+                run_state["items"][item_id] = {"status": "failed", "seconds": seconds, "error": error}
+                if not retry_round:
+                    failed += 1
+                logger.log(f"{item_id} {item.get('type')} {item.get('carrier', '')} → 失败（已隔离）：{error} {seconds}s")
+        with lock:
+            save_state()
+
+    def parallel_ok(item_id: str) -> bool:
+        item = by_id[item_id]
+        return item.get("type") == "link" and item.get("carrier") != "B站视频"
+
+    web_ids = [i for i in todo_ids if parallel_ok(i)]
+    serial_ids = [i for i in todo_ids if not parallel_ok(i)]
+    workers = max(1, int(getattr(args, "workers", None) or config.get("fetch_workers", 4)))
+    if web_ids:
+        with ThreadPoolExecutor(max_workers=min(workers, len(web_ids))) as pool:
+            list(pool.map(run_one, web_ids))
+    for item_id in serial_ids:
+        run_one(item_id)
+    retry_ids = [i for i in todo_ids if run_state["items"].get(i, {}).get("status") in ("retry", "failed")
+                 and parallel_ok(i)]
+    if retry_ids and time.monotonic() - started < budget:
+        logger.log(f"重试轮：{len(retry_ids)} 条（验证墙但带签名/网络失败），串行慢速再抓一次。")
+        for item_id in retry_ids:
+            time.sleep(float(config.get("retry_delay_seconds", 2)))
+            before = run_state["items"].get(item_id, {}).get("status")
+            run_one(item_id, retry_round=True)
+            after = run_state["items"].get(item_id, {}).get("status")
+            if before == "failed" and after != "failed":
+                failed -= 1
 
     # ⑤ 失败清单（始终落盘，空也要可见）
     failures = [
@@ -1553,6 +1842,14 @@ def command_run_daily(args: argparse.Namespace) -> int:
             "evidence": str(root / "archive" / day.isoformat()),
         }), encoding="utf-8")
         daily_created = True
+    elif refresh_daily_materials(root, day):
+        logger.log("日报已存在：正文原样保留，「今日材料」按最新抽取状态重算。")
+    image_pending = {e["id"]: pending_image_files(e) for e in extracts_today if pending_image_files(e)}
+    manual_items = [{"id": e["id"], "status": e.get("status"), "link": e.get("needs_manual")}
+                    for e in extracts_today if str(e.get("status", "")).startswith(MANUAL_PREFIX)]
+    if image_pending:
+        logger.log(f"待看图：{len(image_pending)} 条共 {sum(len(v) for v in image_pending.values())} 张；"
+                   "宿主须逐张看并 record-view 记描述（pending-views 可列清单），否则 finish-daily 不通过。")
     code, validation = call_captured(command_validate_daily, file=str(daily_file), limit=DAILY_LIMIT)
     body_status = daily_body_status(root, day)
     if body_status == "placeholder":
@@ -1613,6 +1910,11 @@ def command_run_daily(args: argparse.Namespace) -> int:
         "total": stats["total"], "unique": stats["unique"], "duplicate_cross": stats["duplicate"],
         "processed": processed, "skipped_done": skipped_done, "failed": failed, "pending": pending,
         "todo": len(todo),
+        "image_pending_items": len(image_pending),
+        "image_pending_count": sum(len(v) for v in image_pending.values()),
+        "manual_items": manual_items,
+        "next_images": (f"python scripts/powanjuan.py pending-views --root \"{root}\" --date {day.isoformat()}"
+                        if image_pending else None),
         "read_full": stats["read"], "elapsed_seconds": elapsed, "budget_seconds": budget,
         "daily": str(daily_file), "daily_created": daily_created, "daily_valid": validation["ok"],
         "draft_is_placeholder": body_status == "placeholder",
@@ -1637,7 +1939,7 @@ def latest_run_state(root: Path) -> dict | None:
 
 # 计数口径：articles=文章类链接；image_text=公众号图文/纯图与其他图文；
 # videos=B站/视频号链接与视频文件；notes=随笔；images=存档记录 attachments.new。
-ARTICLE_CARRIERS = {"公众号文章", "知乎", "网页链接", "个人网页", "课程主页"}
+ARTICLE_CARRIERS = {"公众号文章", "知乎", "网页链接", "个人网页", "课程主页", "App内页"}
 IMAGE_TEXT_CARRIERS = {"公众号图文/纯图", "其他图文"}
 VIDEO_CARRIERS = {"B站视频", "视频号", "视频文件"}
 
@@ -1718,8 +2020,20 @@ def command_daily_summary(args: argparse.Namespace) -> int:
         except (OSError, json.JSONDecodeError):
             pass
 
+    day_extracts = load_day_extracts(root, day)
+    read_status = {
+        "unread": sum(1 for e in day_extracts
+                      if is_unread(e) and not str(e.get("status", "")).startswith((MANUAL_PREFIX, STATUS_DUPLICATE, STATUS_DELETED))),
+        "manual": sum(1 for e in day_extracts if str(e.get("status", "")).startswith(MANUAL_PREFIX)),
+        "images_viewed": sum(
+            len(e.get("images") or []) if (e.get("image_review") == "batch" and str(e.get("image_batch_note") or "").strip())
+            else sum(1 for i in (e.get("images") or []) if str(i.get("desc") or "").strip())
+            for e in day_extracts),
+        "images_pending": sum(len(pending_image_files(e)) for e in day_extracts),
+    }
     summary_file = root / "state" / f"summary-{day.isoformat()}.json"
     summary = {
+        **read_status,
         "ok": True, "version": VERSION, "date": day.isoformat(),
         "elapsed_pipeline_seconds": elapsed,
         "agent_seconds": getattr(args, "agent_seconds", None),
@@ -1795,6 +2109,9 @@ def result_message(summary: dict, root: Path | None = None) -> str:
         f"随笔 {summary.get('notes', 0)} 条、贴图 {summary.get('images', 0)} 张"
     )
     lines.append(f"去重跳过 {summary.get('messages_dup', 0)} 条")
+    if "unread" in summary:
+        lines.append(f"未读 {summary.get('unread', 0)} 条；需你手动打开 {summary.get('manual', 0)} 条（不算未读，链接在日报末尾）；"
+                     f"已看图 {summary.get('images_viewed', 0)} 张")
     if summary.get("body_status") == "placeholder":
         lines.append("正文待 Agent 撰写")
     shown = display_daily_path(summary, root=root)
@@ -1958,6 +2275,120 @@ def show_fail_popup(message: str) -> dict:
     return info
 
 
+def command_pending_views(args: argparse.Namespace) -> int:
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    rows = []
+    for entry in load_day_extracts(root, day):
+        pending = pending_image_files(entry)
+        if not pending:
+            continue
+        files = {Path(i["file"]).name: i["file"] for i in entry.get("images") or []}
+        rows.append({
+            "id": entry["id"], "status": entry.get("status"), "carrier": entry.get("carrier"),
+            "mode": entry.get("image_review") or "each",
+            "contact_sheet": entry.get("contact_sheet"),
+            "pending": [files.get(name, name) for name in pending],
+        })
+    emit({"ok": True, "date": day.isoformat(), "items": len(rows),
+          "images": sum(len(r["pending"]) for r in rows), "pending": rows,
+          "how": ("mode=each：逐张用看图能力看（可先看 contact_sheet 总览再打开单张），图里有字要抄出来；"
+                  "mode=batch（正文已读的长文配图）：看完 contact_sheet 总览页（或逐张）后记一句整组说明；"
+                  "mode=each 用 record-view --id <ID> --file <文件名> --desc \"…\"；mode=batch 用 --batch --desc 记一句整组说明；"
+                  "多条可写进 JSON 用 record-view --json 一次记。没看的不要写。")})
+    return 0
+
+
+def _apply_view(root: Path, day: date, item_id: str, file_ref: str | None, batch: bool, desc: str) -> dict:
+    desc = (desc or "").strip()
+    if len(re.sub(r"\s+", "", desc)) < IMAGE_DESC_MIN or IMAGE_DESC_PLACEHOLDER_RE.match(desc):
+        raise ValueError(f"{item_id}：描述太短或是占位（至少 {IMAGE_DESC_MIN} 个字，写看到了什么）。")
+    path = extract_path(root, day, item_id)
+    if not path.is_file():
+        raise ValueError(f"找不到条目抽取：{item_id}")
+    entry = json.loads(path.read_text(encoding="utf-8"))
+    images = entry.get("images") or []
+    if not images:
+        raise ValueError(f"{item_id} 没有已下载的图片可记录。")
+    if batch:
+        entry["image_batch_note"] = desc
+        if (entry.get("image_review") or "each") == "each" and len(images) > 1:
+            raise ValueError(f"{item_id} 要求逐张看图（mode=each）：请用 --file 逐张记录。")
+        if len(images) == 1:
+            images[0]["desc"] = desc
+    else:
+        if not file_ref:
+            raise ValueError("缺 --file（或用 --batch）。")
+        ref = str(file_ref).strip()
+        hit = None
+        for image in images:
+            name = Path(image["file"]).name
+            if ref == name or ref == Path(name).stem or (ref.isdigit() and int(ref) == int(image.get("index", -1))):
+                hit = image
+                break
+        if hit is None:
+            raise ValueError(f"{item_id} 里没有图片 {ref}。")
+        hit["desc"] = desc
+    entry["images"] = images
+    if not pending_image_files(entry) and str(entry.get("status", "")).startswith(STATUS_IMAGE_PENDING):
+        entry["status"] = STATUS_IMAGE_VIEWED
+        entry["limits"] = ""
+    entry["viewed_at"] = datetime.now(timezone.utc).isoformat()
+    path.write_text(json.dumps(entry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"id": item_id, "status": entry["status"], "pending": len(pending_image_files(entry))}
+
+
+def command_record_view(args: argparse.Namespace) -> int:
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    requests = []
+    if getattr(args, "json_file", None):
+        data = json.loads(Path(args.json_file).expanduser().read_text(encoding="utf-8-sig"))
+        if isinstance(data, dict):
+            data = [data]
+        for row in data:
+            requests.append((str(row.get("id") or args.id or ""), row.get("file"), bool(row.get("batch")), str(row.get("desc") or "")))
+    else:
+        requests.append((str(args.id or ""), getattr(args, "file", None), bool(getattr(args, "batch", False)), str(args.desc or "")))
+    results, errors = [], []
+    for item_id, file_ref, batch, desc in requests:
+        if item_id and not re.match(r"^\d{8}-\d{3}$", item_id):
+            item_id = f"{day.strftime('%Y%m%d')}-{int(item_id):03d}" if item_id.isdigit() else item_id
+        try:
+            results.append(_apply_view(root, day, item_id, file_ref, batch, desc))
+        except (ValueError, OSError, json.JSONDecodeError) as exc:
+            errors.append({"id": item_id, "file": file_ref, "error": str(exc)})
+    refresh_daily_materials(root, day)
+    remaining = sum(len(pending_image_files(e)) for e in load_day_extracts(root, day))
+    emit({"ok": not errors, "recorded": len(results), "results": results, "errors": errors,
+          "remaining_images": remaining})
+    return 0 if not errors else 2
+
+
+def image_view_violations(root: Path, day: date) -> list[dict]:
+    pending = [(e["id"], len(pending_image_files(e))) for e in load_day_extracts(root, day) if pending_image_files(e)]
+    if not pending:
+        return []
+    ids = "、".join(f"{_short_id({'id': i})}（{n} 张）" for i, n in pending[:30])
+    return [{"rule": "image_unviewed", "position": 0,
+             "hint": (f"还有 {sum(n for _, n in pending)} 张图没记录看图描述：{ids}。先跑 pending-views，"
+                      "逐张看图后用 record-view 记下画面（图里的字要抄），再重跑 finish-daily。")}]
+
+
+def daily_file_root_day(path: Path) -> tuple[Path, date] | None:
+    """daily/<YYYY-MM-DD>.md → (数据根, 日期)；不符合目录约定时返回 None。"""
+    try:
+        day = date.fromisoformat(path.stem)
+    except ValueError:
+        return None
+    if path.parent.name != "daily":
+        return None
+    root = path.parent.parent
+    if not (root / "memory" / "extracts" / day.isoformat()).is_dir():
+        return None
+    return root, day
+
+
 def command_finish_daily(args: argparse.Namespace) -> int:
     """每天收尾唯一入口：硬性验收（--strict）→ 结果摘要 → 一次系统弹窗。
     验收不通过：退出码 2，返回 violations（只给规则名/提示/序号），默认不写摘要、不弹窗。
@@ -1980,6 +2411,8 @@ def command_finish_daily(args: argparse.Namespace) -> int:
         return _reject({"ok": False, "stage": "validate",
                         "error": f"日报不存在：{daily_file}；先 run-daily 再撰写正文。"},
                        error=f"日报不存在：{daily_file}；先 run-daily 再撰写正文。")
+    # v1.4.0：「今日材料」按抽取状态重算（脚本定标签，防止手写误标）
+    refresh_daily_materials(root, day, final=True)
     code, validation = call_captured(command_validate_daily, file=str(daily_file),
                                      limit=args.limit, strict=True)
     if code != 0:
@@ -2206,6 +2639,22 @@ def build_parser() -> argparse.ArgumentParser:
     finish.add_argument("--give-up", action="store_true", help="已改 3 轮仍不通过：不交付，但弹系统窗告知卡在哪条规则")
     finish.set_defaults(func=command_finish_daily)
 
+    views = sub.add_parser("pending-views", help="v1.4.0 列出当天还没记录看图描述的图片（含总览图路径）")
+    views.add_argument("--root", required=True)
+    views.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    views.set_defaults(func=command_pending_views)
+
+    record = sub.add_parser("record-view", help="v1.4.0 记下宿主看图后的画面描述（逐张 --file 或整组 --batch；也可 --json 一次多条）")
+    record.add_argument("--root", required=True)
+    record.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    record.add_argument("--id", help="条目 ID，如 20261209-006（--json 时可省略）")
+    record.add_argument("--file", help="图片文件名（如 img03.jpg）或序号（如 3）")
+    record.add_argument("--batch", action="store_true", help="整组一句说明（正文已读的文章配图）")
+    record.add_argument("--desc", help="画面描述：看到了什么、图里的字（如实写，不编造）")
+    record.add_argument("--json", dest="json_file",
+                        help='JSON 文件：[{"id":"…","file":"img01.jpg","desc":"…"},{"id":"…","batch":true,"desc":"…"}]')
+    record.set_defaults(func=command_record_view)
+
     prompt = sub.add_parser("print-daily-prompt", help="打印给 Agent 的完整每日执行卡（填入 Skill 目录、数据目录、日期、zip）")
     prompt.add_argument("--root", help="数据根目录；省略则保留占位符")
     prompt.add_argument("--skill-dir", help="Skill 安装目录，默认本包 po-wan-juan 目录")
@@ -2233,6 +2682,9 @@ def build_parser() -> argparse.ArgumentParser:
     run_daily.add_argument("--item-timeout", type=float, default=DEFAULT_ITEM_TIMEOUT, help="单条抽取超时（秒），默认 90")
     run_daily.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir 与产品默认）")
     run_daily.add_argument("--no-archive", action="store_true", help="本次禁用落盘存档")
+    run_daily.add_argument("--force", action="store_true",
+                           help="v1.4.0：忽略已有抽取，全部重抽（回归/升级旧日数据用；不改已写好的日报正文）")
+    run_daily.add_argument("--workers", type=int, default=None, help="网页/公众号并行抓取数（默认 config.fetch_workers 或 4）")
     run_daily.add_argument("--notify", action="store_true",
                            help="结束后写结果摘要并弹「破万卷·今日结果」窗（默认关闭；Windows/macOS/Linux/stdout）；正式交付请用 finish-daily")
     run_daily.set_defaults(func=command_run_daily)

@@ -48,7 +48,7 @@ class PublicSiteTests(unittest.TestCase):
     def test_demo_is_explicitly_fictional_and_local_only(self):
         self.assertIn("页面数据均为虚构示例", self.html)
         self.assertIn("个人数据只保存在你的本地目录", self.html)
-        self.assertIn("公开演示 v1.3.0", self.html)
+        self.assertIn("公开演示 v1.4.0", self.html)
         self.assertGreaterEqual(self.html.count("虚构演示"), 4)
 
     def test_public_sources_do_not_contain_private_identifiers(self):
@@ -95,9 +95,9 @@ class PublicSiteTests(unittest.TestCase):
 
     def test_version_tags_are_consistent_v1(self):
         skill = (ROOT / "po-wan-juan" / "SKILL.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v1.3.0", skill)
+        self.assertIn("v1.4.0", skill)
         powanjuan = (ROOT / "po-wan-juan" / "scripts" / "powanjuan.py").read_text(encoding="utf-8-sig")
-        self.assertIn('VERSION = "1.3.0"', powanjuan)
+        self.assertIn('VERSION = "1.4.0"', powanjuan)
         # chat_archive 本轮未改行为，组件版本可保持 1.1.0
         archive = (ROOT / "po-wan-juan" / "scripts" / "chat_archive.py").read_text(encoding="utf-8-sig")
         self.assertIn('VERSION = "1.1.0"', archive)
@@ -105,12 +105,12 @@ class PublicSiteTests(unittest.TestCase):
         bili = (ROOT / "po-wan-juan" / "scripts" / "bili_cc.py").read_text(encoding="utf-8-sig")
         self.assertIn('VERSION = "1.0.0"', bili)
         readme = (ROOT / "README.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v1.3.0", readme)
+        self.assertIn("v1.4.0", readme)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v1.3.0", changelog)
+        self.assertIn("v1.4.0", changelog)
         for page in ("index.html", "破万卷.html"):
             html = (ROOT / page).read_text(encoding="utf-8-sig")
-            self.assertIn("v1.3.0", html)
+            self.assertIn("v1.4.0", html)
             self.assertNotIn("v0.2.3", html)
 
     def test_no_cookie_values_anywhere_in_repository(self):

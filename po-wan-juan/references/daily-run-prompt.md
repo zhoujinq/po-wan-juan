@@ -1,4 +1,4 @@
-# 破万卷 · 今日执行卡（v1.2.0）
+# 破万卷 · 今日执行卡（v1.4.0）
 
 破万卷：这是今天的聊天记录
 
@@ -26,14 +26,21 @@
 python "{{SKILL_DIR}}\scripts\powanjuan.py" run-daily --root "{{DATA_ROOT}}" --zip "{{ZIP_PATH}}" --date {{DATE}}
 ```
 
-2. 多模态补抽（run-daily 没做完的，按 SKILL 与 carrier-workflows 补齐；规则以 Skill 为准）：
-   - 图片：用看图能力理解画面内容，不只做文字识别；图里有字也要抄出来。
-   - 链接：文章和图文抓正文；B 站先用 scripts 自带的 bili_cc.py 抓字幕；没有字幕的视频，下载音频后用本机 SenseVoice-Small 转写再读。
-   - 没读到的条目不要编造，在「今日材料」里写明哪条没读到、原因是什么。
+2. 逐张看图（硬门槛，不能省）：run-daily 已把文章、图文、贴图里的图片都下载好了。先列清单：
+
+```text
+python "{{SKILL_DIR}}\scripts\powanjuan.py" pending-views --root "{{DATA_ROOT}}" --date {{DATE}}
+```
+
+   - 逐张打开图片（多图条目可先看 contact_sheet 总览再看单张），用看图能力理解画面，不只做文字识别；图里有字要抄出来。
+   - 每张看完就记：`python "{{SKILL_DIR}}\scripts\powanjuan.py" record-view --root "{{DATA_ROOT}}" --date {{DATE}} --id <条目ID> --file <imgNN.jpg> --desc "<看到了什么、图里的字>"`；mode=batch 的文章配图用 `--batch --desc` 记一句整组说明；图多时写成 JSON 用 `--json <文件>` 一次记。没看的不要写。
+   - B 站已用 bili_cc.py 抓字幕；没有字幕的视频，下载音频后用本机 SenseVoice-Small 转写再读。
+   - 「今日材料」由脚本按抽取状态生成，不要手改标签或计数。「需人工（验证墙/App内页/视频号）」「重复」不算未读，脚本会单列并附链接。
+   - 没读到的条目不要编造。
 
 3. 读 "{{DATA_ROOT}}\profile\coach-profile.json" 和 "{{DATA_ROOT}}\memory\extracts\{{DATE}}\" 下全部抽取，以及他自己转给自己的随笔。只改 "{{DATA_ROOT}}\daily\{{DATE}}.md" 里「## 今日摘要」下面的【待撰写】一行：先亮判断（优先用他自己转给自己的话）→ 落到今天的真实决定 → 连到长期成长 → 结尾「小动作：……」只一个；≤400 字；用「你」；正文不放标题、计数、链接、清单。
 
-4. 验收并收尾：
+4. 验收并收尾（会自动重算「今日材料」，还有图没记录会判 image_unviewed 不通过）：
 
 ```text
 python "{{SKILL_DIR}}\scripts\powanjuan.py" finish-daily --root "{{DATA_ROOT}}" --date {{DATE}} --agent-seconds <端到端秒数>

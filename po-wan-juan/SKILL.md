@@ -1,15 +1,15 @@
 ---
 name: po-wan-juan
-description: 破万卷：使用者明确说「启动每天破万卷」后才进入每日循环——每晚接收当天微信聊天导出 zip，先去重（批内＋跨天，硬性），再按载体分给 5–10 个并行子 Agent 做轻量抽取（公众号纯文/图文/纯图、贴图：看图理解画面并抄出图内文字；视频号、Bilibili 与其他视频：先抓字幕，没有字幕则用本机 SenseVoice-Small 转写），最后合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是新闻摘要）；完整抽取与消化知识写入 Agent 记忆，原始投喂与证据落盘本地档案；每周另给约 1000 字周总结并推荐一篇值得亲读的文章。面向人的输出只有日摘和周总结。v1.3.0 起任何 Agent（Grok Bot、豆包工作、Workbuddy 或其他）都按同一份写法标准、同一个 --strict 校验器与 finish-daily 收尾弹窗交付，格式与质量一致。也支持单篇轻量抽取。用户提到“破万卷：这是今天的聊天记录”、“破万卷”“启动每天破万卷”“停止每天破万卷”“每日投喂”“zip 投喂”“阅读聊天记录”“读一篇/一本书/一个视频”“每周亲读”，「完整执行卡」「print-daily-prompt」，或安装、预览、卸载每日 22 点提醒时使用。
+description: 破万卷：使用者明确说「启动每天破万卷」后才进入每日循环——每晚接收当天微信聊天导出 zip，先去重（批内＋跨天，硬性），再按载体分给 5–10 个并行子 Agent 做轻量抽取（公众号纯文/图文/纯图、贴图：看图理解画面并抄出图内文字；视频号、Bilibili 与其他视频：先抓字幕，没有字幕则用本机 SenseVoice-Small 转写），最后合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是新闻摘要）；完整抽取与消化知识写入 Agent 记忆，原始投喂与证据落盘本地档案；每周另给约 1000 字周总结并推荐一篇值得亲读的文章。面向人的输出只有日摘和周总结。v1.4.0 起图片由脚本下载、看图有硬门槛，任何 Agent（Grok Bot、豆包工作、Workbuddy 或其他）都按同一份写法标准、同一个 --strict 校验器与 finish-daily 收尾弹窗交付，格式与质量一致。也支持单篇轻量抽取。用户提到“破万卷：这是今天的聊天记录”、“破万卷”“启动每天破万卷”“停止每天破万卷”“每日投喂”“zip 投喂”“阅读聊天记录”“读一篇/一本书/一个视频”“每周亲读”，「完整执行卡」「print-daily-prompt」，或安装、预览、卸载每日 22 点提醒时使用。
 ---
 
-# 破万卷（v1.3.2）
+# 破万卷（v1.4.0）
 
 **定位一句话：个人认知教练，不是新闻摘要。** 产出是**判断与长进**，不是内容复述——新闻摘要有极客公园、36氪做得更好，破万卷更关注使用者本人：今天最值得带走的判断、它修正或加深了哪个常见认知、对他的工作/做 Agent 产品与工具/投资/生活状态意味着什么。
 
 降低筛选与阅读成本，把关键阅读和最终判断留给用户。**易用性第一**：一句明确的话启动、每天丢一个 zip、在 30–60 分钟内看到一段不超过 400 字的短输出。面向使用者的输出只有**每日日摘（≤400 字）**与**每周周总结（约 1000 字＋一篇亲读推荐）**。个人档案只是可阅读、可修改、可回滚的文件，不是训练完成的模型或真人意识。
 
-## v1.3.0 跨 Agent 统一交付（强制，所有 Agent 相同）
+## v1.4.0 跨 Agent 统一交付（强制，所有 Agent 相同）
 
 本文件是唯一事实来源。无论运行者是 Grok Bot、豆包工作 CLI、Workbuddy，还是任何其他用户自己的 Agent，**输入、格式、质量门槛、弹窗都一样**；各家只在 `adapters/` 里有一层薄薄的接入说明。给 Agent 的每日提示词由模板 `references/daily-run-prompt.md` 生成完整「今日执行卡」，不要另写一份与本 Skill 脱节的交接词。
 
@@ -17,21 +17,24 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 
 生成执行卡：`python scripts/powanjuan.py print-daily-prompt --root "<数据目录>" [--date YYYY-MM-DD] [--zip "<附件>"]`（未给 `--zip` 时，可自动在本机 WeChatBridge 收件箱查找当天最新导出）。Windows 提醒的 `-PrintPrompt` 与 22:00 弹窗/剪贴板输出同一份执行卡，并尽量填入已安装的 Skill 目录、数据根目录、今天日期和当天 zip。
 
-**Agent 必须按这 5 步走完，不得省略：**
+**Agent 必须按这 6 步走完，不得省略：**
 
 1. **读标准**：先读 `references/coach-writing-standard.md` 与 `references/gold/` 三份虚构金标准示例（含对应虚构输入），再读本地画像 `profile/coach-profile.json`。
-2. **跑流水线**：`python scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<附件>" --date YYYY-MM-DD`（归档→消息级去重→拆条→抽取→带「今日材料」的草稿）。
-3. **写正文**：只替换草稿里「## 今日摘要」下的【待撰写】一行——先亮判断（优先用他自己转给自己的话）→ 落到今天的真实决定 → 连到长期成长 → 结尾「小动作：……」只一个；≤400 字，用“你”，写人话；正文不放标题、计数、链接、清单。**非正文不要扩写**：保留草稿的三行「今日材料」即可，不追加逐条标题、要点、亲读建议、来源 URL 或路径清单。
-4. **写→验→改闭环**：`python scripts/powanjuan.py finish-daily --root "<数据目录>" --date YYYY-MM-DD --agent-seconds <端到端秒数>`。它先跑 `validate-daily --strict`；`ok=false` 就按 `violations` 改正文再跑，**最多 3 轮**，仍不过如实告诉用户卡在哪条规则，不得硬交。
-5. **交付**：`ok=true` 时 `finish-daily` 已写好结果摘要并弹出一次系统窗「破万卷·今日结果」（耗时、分析时间范围、各类计数、日报路径；Windows＝`show-result.ps1` 三选项（查看今日日报／打开所在文件夹并复制路径／今天先不看；不自动关闭），macOS＝`osascript`，Linux＝`notify-send`，无桌面＝`popup.method=stdout`，把 `popup.message` 一并发给用户）。`popup.verified` 为落地校验结果（Windows 下实测桌面已出现该窗口才为 true）；**`verified=false` 时必须把 `popup.message` 原样贴给用户**，不得只报「已弹窗」。对话里原样贴正文＋日报路径，然后结束本轮。修改 3 轮仍不通过时，不要硬交：运行 `finish-daily --give-up`，用系统弹窗告诉用户卡在哪条规则，并在对话里说明。
+2. **跑流水线**：`python scripts/powanjuan.py run-daily --root "<数据目录>" --zip "<附件>" --date YYYY-MM-DD`（归档→消息级去重→拆条→并行抓取→**自动下载文章/图文/贴图里的全部图片**→带「今日材料」的草稿）。大批量也是一条命令：网页并行抓取、单条失败隔离、预算用尽可续跑（重跑同一命令只补未完成项）。
+3. **逐张看图（v1.4.0 硬门槛）**：`python scripts/powanjuan.py pending-views --root "<数据目录>" --date YYYY-MM-DD` 列出所有待看图片（多图条目附 `contact-sheet.jpg` 总览）。用看图能力**逐张打开看**，理解画面并抄出图内文字，然后记录：`record-view --id <条目ID> --file imgNN.jpg --desc "看到了什么/图里的字"`（文章配图 mode=batch 时用 `--batch --desc` 记一句整组说明；多条可写成 JSON 用 `record-view --json <文件>` 一次记）。**没看的不要写**；有任何一张没记录，`finish-daily` 判 `image_unviewed` 不通过。
+4. **写正文**：只替换草稿里「## 今日摘要」下的【待撰写】一行——先亮判断（优先用他自己转给自己的话）→ 落到今天的真实决定 → 连到长期成长 → 结尾「小动作：……」只一个；≤400 字，用“你”，写人话；正文不放标题、计数、链接、清单。**非正文不要手改**：「今日材料」由脚本按 `memory/extracts/` 的状态生成，`record-view` 与 `finish-daily` 会自动重算覆盖；Agent 不手写标签、不改计数、不追加逐条标题/要点/亲读建议。
+5. **写→验→改闭环**：`python scripts/powanjuan.py finish-daily --root "<数据目录>" --date YYYY-MM-DD --agent-seconds <端到端秒数>`。它先跑 `validate-daily --strict`；`ok=false` 就按 `violations` 改正文再跑，**最多 3 轮**，仍不过如实告诉用户卡在哪条规则，不得硬交。
+6. **交付**：`ok=true` 时 `finish-daily` 已写好结果摘要并弹出一次系统窗「破万卷·今日结果」（耗时、分析时间范围、各类计数、日报路径；Windows＝`show-result.ps1` 三选项（查看今日日报／打开所在文件夹并复制路径／今天先不看；不自动关闭），macOS＝`osascript`，Linux＝`notify-send`，无桌面＝`popup.method=stdout`，把 `popup.message` 一并发给用户）。`popup.verified` 为落地校验结果（Windows 下实测桌面已出现该窗口才为 true）；**`verified=false` 时必须把 `popup.message` 原样贴给用户**，不得只报「已弹窗」。对话里原样贴正文＋日报路径，然后结束本轮。修改 3 轮仍不通过时，不要硬交：运行 `finish-daily --give-up`，用系统弹窗告诉用户卡在哪条规则，并在对话里说明。
 
 **多模态抽取（强制，写进本 Skill，不必用户每次补充）：**
-- 图片：用看图能力理解画面内容，不只做文字识别（OCR）；图里有字也要抄出来。
-- 链接：文章和图文抓正文；B 站先用 `scripts/bili_cc.py` 抓字幕；没有字幕的视频，下载音频后用本机 SenseVoice-Small 转写再读。
-- 没读到的条目不要编造，在「今日材料」里写明哪条没读到、原因是什么。
+- 图片：`run-daily` 已把图下载到 `archive/<日期>/evidence/<条目ID>/images/`（聊天贴图用 `inbox/<日期>/解压/` 原件）；用看图能力理解画面内容，不只做文字识别（OCR）；图里有字也要抄出来；每张用 `record-view` 记下，`finish-daily` 未看全不通过。正文少于 200 字或是图片消息/纯图帖 → 逐张记（mode=each）；正文已读的长文配图 → 看一遍记一句整组说明（mode=batch）。
+- 链接：文章和图文抓正文（含微信「文字页」`text_page_info` 与「图片消息」`picture_page_info_list`）；B 站先用 `scripts/bili_cc.py` 抓字幕；没有字幕的视频，下载音频后用本机 SenseVoice-Small 转写再读。
+- 没读到的条目不要编造；「今日材料」由脚本如实列出哪条没读到、原因是什么。
+- **状态分类（脚本判定，单一信源）**：`全文已读`／`用户原文`／`已看画面`／`待看图`（未看完，算未读且挡住 finish-daily）／`重复（同 0xx）`／`需人工（验证墙）`（微信返回「环境异常/去验证」页，多因分享链接缺 chksm 签名）／`需人工（App内页）`（支付宝/蚂蚁财富等 App 分享页）／`需人工（视频号）`／`内容已删除`／`仅摘要`／`无法访问`／`未读全文`。**需人工、重复、内容已删除不算未读**，单列在「不算未读」，需人工条目附原链接，用户在微信/对应 App 里点开一次即可；想补进日报，就在微信里打开后「复制链接」重新转给自己（新链接带签名），再重跑 run-daily。
+- **验证墙只识别、不绕过**：脚本不伪造签名、不伪装客户端、不自动点验证；带签名却被拦的（多是访问过快）本轮末尾串行慢速补抓一次，仍不行就列为需人工。
 - 无论成败最后都要弹窗：`ok=true` 时由 `finish-daily` 弹「破万卷·今日结果」；修改 3 轮仍不通过时，用 `finish-daily --give-up` 弹系统窗告知卡在哪条规则。
 
-`validate-daily --strict` 在原禁用语句之外再查：条目清单、正文小标题、链接、本地路径、新闻摘要口吻、少于 150 字、开头 90 字内没亮判断、“你”少于 3 处、没有或多于一个小动作、分隔线后缺「今日材料」、旧格式。反例见 `references/counter/`（新闻流水账、占位稿、堆标题计数、泛泛说教），它们必须判不合格。
+`validate-daily --strict` 在原禁用语句之外再查：条目清单、正文小标题、链接、本地路径、新闻摘要口吻、少于 150 字、开头 90 字内没亮判断、“你”少于 3 处、没有或多于一个小动作、分隔线后缺「今日材料」、旧格式；v1.4.0 起还查 `image_unviewed`（下载到的图有没记录看图描述的）。反例见 `references/counter/`（新闻流水账、占位稿、堆标题计数、泛泛说教），它们必须判不合格。
 
 ## 中间产出只有四类
 
@@ -231,6 +234,9 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - `dedupe-items`：条目级去重（批内＋跨天），默认只检查不写入，`--root` 比对历史、`--commit` 才记录。
 - `validate-daily`：校验日报正文≤400字＋新格式禁用语句；`--strict`（v1.1.0）再加「个人认知教练」硬性验收（见 `references/coach-writing-standard.md`）。新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准（含标点、不含标题），>400 报错、空白报错；正文命中禁用语句（书名号标题/计数/建议精读类/可略过类/【待撰写】占位）即不合格（退出码 2，`violations` 只给规则名/提示/字符序号，不回显原文）；非正文不计字数、不检查。旧格式（无该标题）兼容旧规则（第一个独立 `---` 前全部非空白字符，含标题），不查禁用语句。
 - `print-daily-prompt`（v1.3.0）：打印给 Agent 的完整每日执行卡（纯文本）。可填 `--root`、`--skill-dir`、`--date`、`--zip`；未给 `--zip` 时默认在本机 WeChatBridge 收件箱查找当天最新导出（`--no-auto-zip` 关闭）。`--json` 以 JSON 输出（含 `text` 字段）。不创建目录、不弹窗。
+- `pending-views`（v1.4.0）：列出当天还没记录看图描述的图片（条目 ID、模式 each/batch、图片绝对路径、多图总览 `contact_sheet`）。
+- `record-view`（v1.4.0）：记下看图描述。`--id <条目ID> --file imgNN.jpg --desc "…"` 逐张；`--batch --desc "…"` 整组（仅 mode=batch）；`--json <文件>` 一次多条（`[{"id":"…","file":"img01.jpg","desc":"…"}]`）。描述少于 4 个字或是「未看/略」类占位会被拒。条目看全后状态自动从「待看图」改为「已看画面」，并重算日报「今日材料」。
+- `run-daily --force`（v1.4.0）：忽略已有抽取全部重抽（回归/升级旧日数据用，不改已写好的正文）；`--workers N` 调网页并行抓取数（默认 4）。
 - `finish-daily`（v1.1.0，v1.3.0 增 `--give-up`）：每日收尾唯一入口——`validate-daily --strict` 通过→写结果摘要→弹一次「破万卷·今日结果」系统窗（Windows `show-result.ps1` 后台拉起三选项窗不阻塞／macOS `osascript`／Linux `notify-send`／否则 `popup.method=stdout` 返回同一份文案；Windows 弹窗带落地校验，窗口未在 12 秒内出现在桌面时 `popup.method` 退回 `stdout`、`popup.verified=false` 并杀掉残留进程）；不通过退出码 2 并给 `violations`，默认不弹窗（供改写重跑）。已改 3 轮仍不通过时加 `--give-up`：不交付，但弹一次失败系统窗告知卡在哪条规则。`POWANJUAN_POPUP=auto|windows|macos|linux|stdout|none` 可强制方式，`--no-popup` 只验收与写摘要（或只返回失败文案）。
 - `daily-summary`（第5轮起）：写 `state/summary-<date>.json` 结果摘要并打印——脚本耗时（取 run-<date>.json）、可选 `--agent-seconds` 端到端耗时、本次新消息时间范围（取存档入档记录 files[].min/max，全重复为 null）、新增/重复消息数、文章/图文/视频/随笔计数与贴图数（attachments.new）、日报与存档路径、`body_status`（正文占位/缺失/空白为 placeholder，已撰写为 final）；只统计 message_time 落在新范围内的条目，遗留计入 `excluded_stale`。
 - `week`、`status`：ISO 周计算与状态检查（含每日循环状态、上次运行、失败清单与当天抽取数）；`week` 输出附 `writing_brief`（周报写法规则要点＋画像文件路径，不含画像内容）。

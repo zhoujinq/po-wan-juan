@@ -232,10 +232,9 @@ class DailyPipelineT53uTests(unittest.TestCase):
         # 标题清单/一句话要点/来源/统计/路径都在非正文的「今日材料」等小节
         nonbody = text.split("\n---\n", 1)[1]
         self.assertIn("今日材料", nonbody)
-        self.assertIn("《虚构文章一》", nonbody)
-        self.assertIn("https://example.com/a", nonbody)
-        self.assertIn("统计", nonbody)
-        self.assertIn("存档与路径", nonbody)
+        self.assertIn("- 今日 4 条：", nonbody)
+        self.assertNotIn("《虚构文章一》", nonbody)
+        self.assertNotIn("https://example.com/a", nonbody)
         self.assertNotIn("https://example.com/a", body)
 
     def test_draft_without_readable_items_still_placeholder(self):
@@ -251,7 +250,7 @@ class DailyPipelineT53uTests(unittest.TestCase):
         # 随笔也进「今日材料」，不丢材料
         nonbody = text.split("\n---\n", 1)[1]
         self.assertIn("今日材料", nonbody)
-        self.assertIn("这是一段虚构随笔", nonbody)
+        self.assertIn("用户原文 1", nonbody)
 
     def test_summary_body_status_placeholder_then_final(self):
         code, result = self.run_daily(self.standard_zip())

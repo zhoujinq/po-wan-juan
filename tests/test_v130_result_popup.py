@@ -84,8 +84,9 @@ class ResultPopupV130Tests(unittest.TestCase):
 
     def test_windows_popup_still_detached(self):
         with mock.patch.dict("os.environ", {"POWANJUAN_POPUP": "windows"}), \
-                mock.patch.object(powanjuan.subprocess, "Popen") as popen, \
-                mock.patch.object(powanjuan.subprocess, "run") as run:
+                mock.patch.object(powanjuan.subprocess, "Popen", **{"return_value.poll.return_value": None}) as popen, \
+                mock.patch.object(powanjuan.subprocess, "run") as run, \
+                mock.patch.object(powanjuan, "popup_window_visible", return_value=True):
             info = powanjuan.show_result_popup(self.summary, str(self.summary_file))
         self.assertTrue(info["shown"])
         run.assert_not_called()

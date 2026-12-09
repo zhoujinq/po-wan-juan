@@ -1,4 +1,4 @@
-﻿# 破万卷 v1.3.0 · 每日结果摘要弹窗
+﻿# 破万卷 v1.4.0 · 每日结果摘要弹窗
 # 读 powanjuan.py daily-summary 写出的 state/summary-<date>.json：
 #   标题「破万卷·今日结果」；正文＝耗时/分析范围/新增消息与四类计数/去重跳过/日报路径。
 #   自绘 WinForms 模态窗（ShowDialog），不自动关闭、不设倒计时；进程可由 finish-daily 后台拉起。
@@ -102,6 +102,9 @@ function Get-ResultMessage($summary, [string]$displayPath) {
     }
     $lines += "共 $($summary.messages_new) 条消息（新增）：文章 $($summary.articles) 篇、图文 $($summary.image_text) 条、视频 $($summary.videos) 个、随笔 $($summary.notes) 条、贴图 $($summary.images) 张"
     $lines += "去重跳过 $($summary.messages_dup) 条"
+    if ($null -ne $summary.unread) {
+        $lines += "未读 $($summary.unread) 条；需你手动打开 $($summary.manual) 条（不算未读，链接在日报末尾）；已看图 $($summary.images_viewed) 张"
+    }
     if ($summary.body_status -eq 'placeholder') { $lines += '正文待 Agent 撰写' }
     if ($displayPath) { $lines += ("日报：" + $displayPath) }
     elseif ($summary.daily_path) { $lines += ("日报：" + [string]$summary.daily_path) }

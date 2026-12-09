@@ -292,16 +292,13 @@ class DraftPlaceholderTests(unittest.TestCase):
         nonbody = text.split("\n---\n", 1)[1]
         self.assertIn(powanjuan.NON_BODY_HEADING, nonbody)
         self.assertIn("今日材料", nonbody)
-        self.assertIn("《虚构文章丙》", nonbody)
-        self.assertIn("这是虚构正文第一句", nonbody)
-        self.assertIn("亲读：候选", nonbody)
-        self.assertIn("一段虚构随笔", nonbody)
-        self.assertIn("无机器可读文本", nonbody)
-        # 统计/降级/来源/路径照旧
-        self.assertIn("统计", nonbody)
-        self.assertIn("降级说明", nonbody)
-        self.assertIn("https://example.com/a", nonbody)
-        self.assertIn("存档与路径", nonbody)
+        # v1.3.2 起非正文只留「今日材料」：计数 / 未读与原因 / 明细位置；不列标题、要点、来源 URL
+        self.assertIn("- 今日 3 条：", nonbody)
+        self.assertIn("- 未读：003", nonbody)
+        self.assertIn("memory/extracts/2026-12-02/", nonbody)
+        self.assertNotIn("《虚构文章丙》", nonbody)
+        self.assertNotIn("这是虚构正文第一句", nonbody)
+        self.assertNotIn("https://example.com/a", nonbody)
 
     def test_placeholder_draft_rejected_by_validator(self):
         daily = Path(self.temp.name) / "daily.md"
@@ -315,7 +312,7 @@ class DraftPlaceholderTests(unittest.TestCase):
         text = powanjuan.auto_daily_draft(self.root, date(2026, 12, 2), [], self.stats)
         body, _ = powanjuan.split_daily_body(text)
         self.assertIn(powanjuan.DAILY_PLACEHOLDER_MARK, body)
-        self.assertIn("今天没有条目", text)
+        self.assertIn("今日 0 条：无条目", text)
 
 
 class RunDailyBriefTests(unittest.TestCase):
@@ -393,7 +390,11 @@ class RunDailyBriefTests(unittest.TestCase):
         self.assertFalse(result["daily_created"])
         self.assertFalse(result["draft_is_placeholder"])
         self.assertTrue(result["daily_valid"])
-        self.assertEqual(daily.read_text(encoding="utf-8"), final_text)
+        # v1.4.0：正文原样保留；「今日材料」按抽取状态由脚本重算（防手写误标）
+        after = daily.read_text(encoding="utf-8")
+        self.assertEqual(powanjuan.split_daily_body(after)[0], powanjuan.split_daily_body(final_text)[0])
+        self.assertNotIn("虚构材料。", after)
+        self.assertRegex(after, r"- 今日 \d+ 条：")
 
     def test_week_writing_brief_without_profile_content(self):
         code, result, raw = call(powanjuan.command_week, date="2026-12-02", root=str(self.root))

@@ -1547,6 +1547,17 @@ def wechat_cache_article(url: str, fa, config: dict, loader=None):
     return html, parsed, cache
 
 
+def wall_recheck(extract_file: Path, config: dict) -> bool:
+    """v1.5.1：上次是验证墙的条目，重跑时再查一次本机微信缓存（他可能刚在电脑微信里点开过）。"""
+    if not wechat_cache_enabled(config):
+        return False
+    try:
+        status = json.loads(extract_file.read_text(encoding="utf-8")).get("status", "")
+    except (OSError, ValueError):
+        return False
+    return str(status).startswith(STATUS_VERIFY_WALL)
+
+
 def cache_first_downloader(cache, network_download):
     """图片先取本机微信缓存，缓存里没有再按原来的方式下载公开图片。"""
     def download(image_url, referer, timeout):
@@ -2167,7 +2178,8 @@ def command_run_daily(args: argparse.Namespace) -> int:
             continue
         target = extract_path(root, day, item_id)
         prior = run_state["items"].get(item_id, {})
-        if target.exists() and not force and prior.get("status") not in ("failed", "retry"):
+        if target.exists() and not force and prior.get("status") not in ("failed", "retry") \
+                and not wall_recheck(target, config):
             skipped_done += 1
             run_state["items"][item_id] = {"status": "done", "seconds": prior.get("seconds", 0), "resumed": True}
             continue

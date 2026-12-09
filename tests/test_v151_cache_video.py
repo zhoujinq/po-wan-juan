@@ -175,6 +175,19 @@ class VerifyWallCacheRouteTests(unittest.TestCase):
         self.assertEqual(out["status"], "需人工（验证墙）")
 
 
+class WallRecheckTests(unittest.TestCase):
+    def test_walled_extract_rechecked_on_rerun_only_when_cache_enabled(self):
+        import json
+        with tempfile.TemporaryDirectory() as temp:
+            wall = Path(temp) / "a.json"
+            wall.write_text(json.dumps({"status": "需人工（验证墙）"}), encoding="utf-8")
+            done = Path(temp) / "b.json"
+            done.write_text(json.dumps({"status": "全文已读"}), encoding="utf-8")
+            self.assertTrue(powanjuan.wall_recheck(wall, {"wechat_cache": True}))
+            self.assertFalse(powanjuan.wall_recheck(wall, {"wechat_cache": False}))
+            self.assertFalse(powanjuan.wall_recheck(done, {"wechat_cache": True}))
+
+
 HABIT_PHRASES = ("复制链接", "重新转给自己", "截图发给自己", "作为图片发给自己", "长按保存", "录屏/截图",
                  "把文字发给自己", "截图转给自己", "逐条转发给自己", "重新发给自己", "截图或逐条转发")
 

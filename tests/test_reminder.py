@@ -88,6 +88,33 @@ class ReminderPromptTests(unittest.TestCase):
             self.assertIn("2026-12-04", completed.stdout)
             self.assertFalse(data_root.exists())
 
+    def test_auto_zip_skips_chat_with_other_people(self):
+        """v1.5.0：自动填 zip 只选自己发给自己的导出；更新的、和别人的聊天不被选中。"""
+        import zipfile
+        with tempfile.TemporaryDirectory(prefix="pwj-reminder-zip-") as temp:
+            base = Path(temp)
+            own_dir = base / "WeChatBridge" / "Inbox" / "Ready" / "own" / "files"
+            other_dir = base / "WeChatBridge" / "Inbox" / "Ready" / "other" / "files"
+            own_dir.mkdir(parents=True)
+            other_dir.mkdir(parents=True)
+            own = own_dir / "聊天记录_20261204_220000.zip"
+            other = other_dir / "聊天记录_20261204_230000.zip"
+            with zipfile.ZipFile(own, "w") as zf:
+                zf.writestr("聊天记录.txt", "·虚构用户\n2026年12月4日 10:00\n想法\n")
+            with zipfile.ZipFile(other, "w") as zf:
+                zf.writestr("聊天记录.txt", "·虚构朋友\n2026年12月4日 19:00\n你好\n\n·虚构用户\n2026年12月4日 19:01\n[握手]\n")
+            os.utime(own, (1_000_000, 1_000_000))
+            env = dict(os.environ, LOCALAPPDATA=str(base), USERPROFILE=str(base / "nohome"))
+            completed = subprocess.run(
+                [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
+                 "-PrintPrompt", "-DataRoot", str(base / "data"), "-SkillDir", str(ROOT / "po-wan-juan"),
+                 "-Date", "2026-12-04"],
+                capture_output=True, text=True, encoding="utf-8", timeout=90, env=env,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn(str(own), completed.stdout)
+            self.assertNotIn(str(other), completed.stdout)
+
     def test_default_time_and_task_name_are_unchanged(self):
         text = SCRIPT.read_text(encoding="utf-8-sig")
         self.assertIn("[string]$Time = '22:00'", text)

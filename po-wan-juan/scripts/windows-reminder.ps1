@@ -126,8 +126,9 @@ function Test-SelfChatZip([string]$path) {
                 for ($i = 0; $i -lt $lines.Count - 1; $i++) {
                     $line = $lines[$i]
                     if ($line -match '^\*\*(.+?)\*\*\s*·') { $senders[$Matches[1]] = 1; continue }
-                    if ($line -match '^·(\S.*?)\s*$' -and $lines[$i + 1].Trim() -match '^\d{4}年\d{1,2}月\d{1,2}日\s+\d{1,2}:\d{2}') {
-                        $senders[$Matches[1]] = 1
+                    if ($line -match '^·(\S.*?)\s*$') {
+                        $name = $Matches[1]
+                        if ($lines[$i + 1].Trim() -match '^\d{4}年\d{1,2}月\d{1,2}日\s+\d{1,2}:\d{2}') { $senders[$name] = 1 }
                     }
                 }
             }

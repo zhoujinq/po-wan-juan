@@ -183,6 +183,7 @@ class PipelineV140Tests(unittest.TestCase):
         config = json.loads(config_file.read_text(encoding="utf-8"))
         config["archive_dir"] = str(Path(self.temp.name) / "archive-store")
         config["retry_delay_seconds"] = 0
+        config["wechat_cache"] = False  # 测试不读真实的本机微信缓存
         config_file.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
         self.fa = FakeFA()
         self._orig = powanjuan.load_sibling
@@ -347,6 +348,22 @@ class PipelineV140Tests(unittest.TestCase):
         self.assertGreater(self.fa.max_active, 1)
         self.assertLess(elapsed, 40 * 0.05)
         self.assertEqual(len(self.extracts()), 40)
+
+    def test_rerun_rechecks_only_walled_items_when_cache_on(self):
+        from types import SimpleNamespace
+        config_file = self.root / "config.json"
+        config = json.loads(config_file.read_text(encoding="utf-8"))
+        config["wechat_cache"] = True
+        config_file.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+        powanjuan._WECHAT_CACHE["cache"] = SimpleNamespace(article_html=lambda url: None)
+        self.addCleanup(powanjuan._WECHAT_CACHE.clear)
+        zip_path = self.feed()
+        self.run_daily(zip_path)
+        walled = sum(1 for e in self.extracts().values() if str(e.get("status", "")).startswith("需人工（验证墙）"))
+        self.assertGreater(walled, 0)
+        before = len(self.fa.calls)
+        self.run_daily(zip_path)
+        self.assertEqual(len(self.fa.calls), before + walled)
 
     def test_force_reextracts(self):
         zip_path = self.feed()

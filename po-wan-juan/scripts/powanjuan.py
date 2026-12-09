@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.4.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.5.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -41,6 +41,45 @@ PLACEHOLDER_SKILL_DIR = "<SKILL目录>"
 PLACEHOLDER_DATA_ROOT = "<数据目录>"
 PLACEHOLDER_ZIP = "<请附上今天的微信聊天导出 zip>"
 WECHAT_ZIP_GLOB = "WeChatBridge/Inbox/Ready/*/files/聊天记录_{stamp}*.zip"
+
+
+TOP_SENDER_RE = re.compile(r"^·(?P<name>\S.*?)\s*$")
+
+
+def chat_senders(text: str) -> set[str]:
+    """导出 txt 里顶层（不缩进）消息的发送者；合并转发里缩进的发送者不算。"""
+    lines = text.splitlines()
+    names: set[str] = set()
+    for index, line in enumerate(lines[:-1]):
+        if line[:1] in (" ", "\t", "\u3000"):
+            continue
+        match = TOP_SENDER_RE.match(line) or MSG_HEADER_RE.match(line.strip())
+        nxt = lines[index + 1].strip()
+        if match and (MSG_HEADER_RE.match(line.strip()) or REL_TIME_RE.match(nxt)):
+            names.add(match.group("name") if "name" in match.groupdict() else match.group("sender"))
+    return names
+
+
+def zip_is_self_chat(path: Path) -> bool:
+    """v1.5.0：只认「自己发给自己」的导出（所有顶层消息同一个发送者）。
+    和别人的聊天绝不自动选进破万卷——那是别人的隐私，不是投喂。"""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            senders: set[str] = set()
+            for name in zf.namelist():
+                if name.lower().endswith((".txt", ".md")):
+                    senders |= chat_senders(zf.read(name).decode("utf-8-sig", errors="replace"))
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return len(senders) <= 1
+
+
+def ensure_self_chat(zip_path: Path, args) -> None:
+    if getattr(args, "allow_other_chat", False) or zip_is_self_chat(zip_path):
+        return
+    raise ValueError(
+        "这份导出里不止一个发送者，像是和别人的聊天，不是自己发给自己的投喂；为保护对方隐私不处理。"
+        "请换成「自己发给自己」那份导出；确实要处理就加 --allow-other-chat。")
 
 
 def find_today_wechat_zip(day: date, environ: dict | None = None) -> Path | None:
@@ -66,7 +105,7 @@ def find_today_wechat_zip(day: date, environ: dict | None = None) -> Path | None
         seen.add(resolved)
         pattern = str(resolved / WECHAT_ZIP_GLOB.format(stamp=stamp))
         hits.extend(Path(p) for p in glob.glob(pattern))
-    files = [path for path in hits if path.is_file()]
+    files = [path for path in hits if path.is_file() and zip_is_self_chat(path)]
     if not files:
         return None
     files.sort(key=lambda path: path.stat().st_mtime, reverse=True)
@@ -426,6 +465,18 @@ REL_TIME_RE = re.compile(
 LINK_LINE_RE = re.compile(r"^\[链接\]\s*(?P<title>.*?)\s*(?P<url>https?://\S+)\s*$")
 IMG_MARK_RE = re.compile(r"^\[图片\]\s*(?P<name>.+?)\s*$")
 EMBED_RE = re.compile(r"!\[\[(?P<path>[^\]]+)\]\]")
+# v1.5.0：微信导出的各类消息标记（WeChatBridge txt：「·发送者」行＋时间行＋体）。
+CARD_MARK_RE = re.compile(
+    r"^\[(?P<kind>链接|小程序|视频号|聊天记录|文件|视频|语音|动画表情|表情|位置|名片|音乐|直播|红包|转账|通话)\]\s*(?P<rest>.*?)\s*$")
+STICKER_KINDS = {"动画表情", "表情"}
+STICKER_ONLY_RE = re.compile(r"^(?:\[[^\[\]\s\d]{1,4}\]\s*)+$")  # 整行只有 [握手][玫瑰] 这类表情
+ATTACHMENT_KINDS = {"文件", "视频"}
+CARD_CARRIERS = {
+    "链接": "链接（无网址）", "小程序": "小程序", "视频号": "视频号", "语音": "语音",
+    "位置": "位置", "名片": "名片", "音乐": "音乐", "直播": "直播",
+    "红包": "红包/转账", "转账": "红包/转账", "通话": "通话",
+}
+CHATREC_TOKEN = "\x01CHATREC"
 FRONTMATTER_RE = re.compile(r"\A---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
 TEXT_SUFFIXES = {".md", ".txt"}
 
@@ -433,6 +484,18 @@ TEXT_SUFFIXES = {".md", ".txt"}
 # v1.4.0：只能在 App 里打开的内页（如支付宝/蚂蚁财富小程序分享页）：网页端只有启动页占位图，
 # 抓了也没有内容，单列「需人工（App内页）」，不算未读。
 APP_PAGE_HOSTS = ("klv5qu.com", "render.alipay.com", "ds.alipay.com", "m.tb.cn")
+# v1.5.0：只能在微信客户端里打开的页面（搜一搜/问一问跳转页）与需要登录才可见的页面。
+WECHAT_INNER_HOSTS = ("search.weixin.qq.com",)
+LOGIN_PAGE_HOSTS = ("wx.mail.qq.com", "mail.qq.com")
+
+
+def _host(low: str) -> str:
+    return re.sub(r"^https?://", "", low).split("/")[0].split("?")[0]
+
+
+def _host_in(low: str, hosts) -> bool:
+    host = _host(low)
+    return any(host == h or host.endswith("." + h) for h in hosts)
 APP_PAGE_PARAM_RE = re.compile(r"[?&](?:appid=\d+.*(?:startmultapp|appcleartop)|(?:startmultapp|appcleartop)=.*appid=\d+)")
 
 
@@ -449,8 +512,14 @@ def classify_url(value: str) -> str:
         return "App内页"
     if "bilibili.com" in low or "b23.tv" in low:
         return "B站视频"
-    if "channels.weixin.qq.com" in low:
+    if "channels.weixin.qq.com" in low or re.match(r"^https?://(?:www\.)?weixin\.qq\.com/sph/", low):
         return "视频号"
+    if _host_in(low, WECHAT_INNER_HOSTS):
+        return "微信内页"
+    if _host_in(low, LOGIN_PAGE_HOSTS):
+        return "需登录页"
+    if "xiaohongshu.com" in low or "xhslink.com" in low:
+        return "小红书"
     if "zhihu.com" in low:
         return "知乎"
     if "news.futunn.com" in low:
@@ -477,6 +546,44 @@ def classify_path(value: str) -> str:
     return "文件"
 
 
+def _collapse_chat_records(lines: list[str]) -> tuple[list[str], list[dict]]:
+    """v1.5.0：「[聊天记录]」合并转发卡后面缩进的整段是别人的原话，收成一条，
+    不拆成多条「随笔」（否则别人的话会被当成用户原文）。"""
+    out: list[str] = []
+    records: list[dict] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        match = CARD_MARK_RE.match(line.strip())
+        if match and match.group("kind") == "聊天记录":
+            nested: list[str] = []
+            cursor = index + 1
+            while cursor < len(lines):
+                current = lines[cursor]
+                if current.strip() and current[:1] in (" ", "\t", "\u3000"):
+                    nested.append(current)
+                    cursor += 1
+                    continue
+                if not current.strip():
+                    ahead = cursor + 1
+                    while ahead < len(lines) and not lines[ahead].strip():
+                        ahead += 1
+                    if ahead < len(lines) and lines[ahead][:1] in (" ", "\t", "\u3000") and nested is not None:
+                        nested.append("")
+                        cursor += 1
+                        continue
+                break
+            body = "\n".join(part.strip() for part in nested)
+            body = re.sub(r"\n{3,}", "\n\n", body).strip()
+            records.append({"title": match.group("rest"), "text": body})
+            out.append(line[: len(line) - len(line.lstrip())] + f"{CHATREC_TOKEN}{len(records) - 1}")
+            index = cursor
+            continue
+        out.append(line)
+        index += 1
+    return out, records
+
+
 def parse_messages(text: str, source_file: str) -> list[dict]:
     """把一份聊天文字记录拆成条目（不含 id）。
 
@@ -486,7 +593,7 @@ def parse_messages(text: str, source_file: str) -> list[dict]:
     去掉 URL 与标记后仍有文字则另成一条随笔。混合消息因此拆为链接＋随笔。
     """
     text = FRONTMATTER_RE.sub("", text, count=1)
-    lines = text.splitlines()
+    lines, chat_records = _collapse_chat_records(text.splitlines())
     # 真实微信导出 txt 为「发送者行＋时间行＋体」块：时间行前紧邻的独立行是发送者
     # 元信息（前一行空/文件头），不进消息正文，避免污染随笔与去重键。
     sender_indices: set[int] = set()
@@ -534,31 +641,69 @@ def parse_messages(text: str, source_file: str) -> list[dict]:
         if not body:
             continue
         mtime = message["time"]
-        embeds = EMBED_RE.findall(body)
-        markers = IMG_MARK_RE.findall(body)
-        cleaned = "\n".join(
-            line for line in body.splitlines()
-            if not EMBED_RE.search(line.strip()) and not IMG_MARK_RE.match(line.strip())
-        ).strip()
-        image_paths = list(dict.fromkeys(embeds))
-        for name in markers:
-            if not any(name in path for path in image_paths):
-                image_paths.append(f"附件/{name}")
+        image_paths = list(dict.fromkeys(EMBED_RE.findall(body)))
+        titles: dict[str, str] = {}
+        forced: dict[str, str] = {}
+        card_urls: list[str] = []
+        cards: list[dict] = []
+        kept: list[str] = []
+        for line in body.splitlines():
+            stripped = line.strip()
+            if EMBED_RE.search(stripped):
+                continue
+            img = IMG_MARK_RE.match(stripped)
+            if img:
+                name = img.group("name")
+                if not any(name in path for path in image_paths):
+                    image_paths.append(f"附件/{name}")
+                continue
+            if stripped.startswith(CHATREC_TOKEN):
+                record = chat_records[int(stripped[len(CHATREC_TOKEN):])]
+                cards.append({
+                    "type": "chat_record", "carrier": "合并转发聊天记录", "title": record["title"],
+                    "text": record["text"], "message_time": mtime, "source_file": source_file,
+                })
+                continue
+            card = CARD_MARK_RE.match(stripped)
+            if card:
+                kind, rest = card.group("kind"), card.group("rest")
+                if kind in STICKER_KINDS:
+                    continue
+                found = URL_RE.search(rest)
+                if found:
+                    url = found.group(0)
+                    titles[url] = rest.replace(url, "").strip()
+                    if kind == "视频号":
+                        forced[url] = "视频号"
+                    card_urls.append(url)
+                    continue
+                if kind in ATTACHMENT_KINDS and rest:
+                    image_paths.append(f"附件/{rest}")
+                    continue
+                cards.append({
+                    "type": "card", "carrier": CARD_CARRIERS.get(kind, kind), "title": rest,
+                    "card_kind": kind, "message_time": mtime, "source_file": source_file,
+                })
+                continue
+            if STICKER_ONLY_RE.fullmatch(stripped):
+                continue
+            kept.append(line)
+        cleaned = "\n".join(kept).strip()
         for path in image_paths:
             items.append({
                 "type": "image", "carrier": classify_path(path), "title": "",
                 "path": path, "message_time": mtime, "source_file": source_file,
             })
-        urls = list(dict.fromkeys(URL_RE.findall(cleaned)))
+        urls = list(dict.fromkeys(card_urls + URL_RE.findall(cleaned)))
+        items.extend(cards)
         if urls:
-            titles = {}
             for line in cleaned.splitlines():
                 match = LINK_LINE_RE.match(line.strip())
                 if match:
                     titles[match.group("url")] = match.group("title")
             for url in urls:
                 items.append({
-                    "type": "link", "carrier": classify_url(url), "title": titles.get(url, ""),
+                    "type": "link", "carrier": forced.get(url) or classify_url(url), "title": titles.get(url, ""),
                     "url": url, "message_time": mtime, "source_file": source_file,
                 })
             residual_lines = []
@@ -594,6 +739,7 @@ def command_ingest_zip(args: argparse.Namespace) -> int:
     ca = load_sibling("chat_archive")
     zip_path = ca.clean_input_path(args.zip)
     ca.validate_zip_path(zip_path)
+    ensure_self_chat(zip_path, args)
     day = parse_day(args.date, root)
     config = load_config(root)
     archive_dir = resolve_archive_dir(config, args, ca)
@@ -751,6 +897,7 @@ def command_archive_zip(args: argparse.Namespace) -> int:
     ca = load_sibling("chat_archive")
     zip_path = ca.clean_input_path(args.zip)
     ca.validate_zip_path(zip_path)
+    ensure_self_chat(zip_path, args)
     archive_dir = ca.require_archive_dir(args.archive_dir)
     day = date.fromisoformat(args.date) if args.date else None
     record = ca.ingest_zip(zip_path, archive_dir, fallback_day=day)
@@ -1244,12 +1391,28 @@ EXTRACT_SCHEMA = 2
 STATUS_VERIFY_WALL = "需人工（验证墙）"
 STATUS_APP_PAGE = "需人工（App内页）"
 STATUS_CHANNELS = "需人工（视频号）"
+STATUS_WECHAT_INNER = "需人工（微信内页）"
+STATUS_LOGIN_PAGE = "需人工（需登录）"
+STATUS_NO_URL = "需人工（导出无网址）"
+STATUS_VOICE = "需人工（语音）"
+STATUS_VIDEO_FILE = "需人工（视频文件）"
+STATUS_EXCERPT = "已读节选"
+FILE_TEXT_LIMIT = 30000  # 文件抽文字后进 extracts 的上限；全文另存 evidence/text.txt
+VIDEO_FRAME_COUNT = 8
+# 消息（没有可抓内容）→ 状态、原因、给用户的一句话
+CARD_STATUS = {
+    "链接（无网址）": (STATUS_NO_URL, "导出只带了标题、没带网址",
+                    "这条链接在导出里只有标题没有网址：在微信里点开它，用「复制链接」重新发给自己，再重跑 run-daily。"),
+    "小程序": (STATUS_APP_PAGE, "小程序只能在微信里打开", "小程序消息网页端打不开：在微信里看一次，或截图发给自己后重跑。"),
+    "视频号": (STATUS_CHANNELS, "视频号只能在微信内打开", "视频号只能在微信里看：看一次，或录屏/截图发给自己后重跑。"),
+    "语音": (STATUS_VOICE, "导出不含语音内容", "语音消息导出里没有声音也没有文字：在微信里「转文字」后把文字发给自己。"),
+}
 STATUS_IMAGE_PENDING = "待看图"
 STATUS_IMAGE_VIEWED = "已看画面"
 STATUS_DELETED = "内容已删除"
 STATUS_DUPLICATE = "重复"
 MANUAL_PREFIX = "需人工"
-READ_OK_PREFIXES = ("全文已读", "用户原文", STATUS_IMAGE_VIEWED)
+READ_OK_PREFIXES = ("全文已读", "用户原文", STATUS_IMAGE_VIEWED, STATUS_EXCERPT)
 NOT_UNREAD_PREFIXES = READ_OK_PREFIXES + (STATUS_DUPLICATE, MANUAL_PREFIX, STATUS_DELETED)
 SHORT_TEXT_CHARS = 200  # 正文少于此且有图：意思主要在图里，要逐张看
 MAX_IMAGES_PER_ITEM = 60
@@ -1323,6 +1486,26 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
     """单条轻量抽取。任何异常向上抛，由 run-daily 隔离并记失败清单。"""
     kind = item.get("type")
     evidence_dir = root / "archive" / day.isoformat() / "evidence" / item["id"]
+    if kind == "chat_record":
+        text = item.get("text", "")
+        return {
+            "status": "全文已读（合并转发聊天记录）" if text.strip() else STATUS_NO_URL,
+            "tool": "run-daily（合并转发原样保留）", "text": text,
+            "evidence": [f"合并转发「{item.get('title') or '聊天记录'}」；{len(text)} 字；这是别人的原话，不是用户自己的随笔"],
+            "limits": "" if text.strip() else "导出里这条合并转发是空的：在微信里打开后截图或逐条转发给自己。",
+            **({} if text.strip() else {"needs_manual": f"合并转发「{item.get('title') or '聊天记录'}」（{item.get('message_time') or '时间未知'}）"}),
+        }
+    if kind == "card":
+        carrier = item.get("carrier", "")
+        status, reason, hint = CARD_STATUS.get(
+            carrier, (f"{MANUAL_PREFIX}（{carrier}）", f"{carrier}消息没有可读内容", f"{carrier}消息导出里没有内容：需要的话在微信里看一次。"))
+        label = item.get("title") or carrier
+        return {
+            "status": status, "tool": "run-daily（消息判定）", "text": "",
+            "evidence": [f"[{item.get('card_kind') or carrier}] {label}"], "evidence_files": [],
+            "needs_manual": f"「{label}」（{item.get('message_time') or '时间未知'} 的{carrier}，在微信聊天里找这条）",
+            "manual_reason": reason, "limits": hint,
+        }
     if kind == "note":
         return {
             "status": "用户原文", "tool": "run-daily（原样保留）",
@@ -1349,12 +1532,32 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                 "image_review": "each",
                 "limits": "须宿主用看图能力逐张看并用 record-view 记下画面描述；finish-daily 未看全不通过。",
             }
+        if abs_path is None:
+            return {
+                "status": "无法访问", "tool": "run-daily（登记附件）", "text": "",
+                "evidence": [f"附件相对路径 {rel}"], "evidence_files": [],
+                "limits": "聊天里有这个文件，但导出 zip 里没有原件（导出时未勾选附件或文件未下载）。",
+            }
+        if abs_path.suffix.lower() in VIDEO_FILE_SUFFIXES:
+            return extract_video_file(abs_path, evidence_dir, rel)
+        text, how = extract_file_text(abs_path)
+        if text.strip():
+            evidence_dir.mkdir(parents=True, exist_ok=True)
+            (evidence_dir / "text.txt").write_text(text, encoding="utf-8")
+            whole = len(text) <= FILE_TEXT_LIMIT
+            return {
+                "status": f"全文已读（{how}）" if whole else f"{STATUS_EXCERPT}（{how}，全文 {len(text)} 字，前 {FILE_TEXT_LIMIT} 字进抽取）",
+                "tool": f"run-daily（{how}）", "text": text[:FILE_TEXT_LIMIT],
+                "evidence": [f"附件 {abs_path.name}；抽出 {len(text)} 字；全文见 evidence/text.txt"],
+                "evidence_files": [str(abs_path), str(evidence_dir / "text.txt")],
+                "limits": "" if whole else f"文件很长，抽取只放前 {FILE_TEXT_LIMIT} 字；需要时读 evidence/text.txt。",
+            }
         return {
             "status": "未读全文", "tool": "run-daily（登记附件）",
             "text": "",
             "evidence": [f"附件相对路径 {rel}"],
-            "evidence_files": [str(abs_path)] if abs_path else [],
-            "limits": "脚本不解析该类文件：待宿主 Agent 按范围抽取；原件已归档。",
+            "evidence_files": [str(abs_path)],
+            "limits": "脚本抽不出这个文件的文字（扫描件/加密/不支持的格式）：宿主 Agent 打开原件读，或标明未读。",
         }
     if kind == "link":
         url = item.get("url", "")
@@ -1418,6 +1621,16 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                 "needs_manual": url, "manual_reason": "视频号只能在微信内打开",
                 "limits": "视频号链接只能在微信内打开；请在微信里看一次，或提供录屏/视频文件后重跑。",
             }
+        if carrier in ("微信内页", "需登录页"):
+            inner = carrier == "微信内页"
+            return {
+                "status": STATUS_WECHAT_INNER if inner else STATUS_LOGIN_PAGE, "tool": "run-daily（载体判定）",
+                "text": "", "evidence": [url], "evidence_files": [],
+                "needs_manual": url,
+                "manual_reason": "微信搜一搜/问一问页只能在微信里打开" if inner else "需要登录才能看",
+                "limits": ("这是微信「搜一搜/问一问」页，只能在微信里打开；想补进日报就把答案截图发给自己。" if inner
+                           else "这个页面要登录才能看（脚本不使用你的登录凭据）：自己打开看一次，或截图发给自己。"),
+            }
         if carrier == "App内页":
             return {
                 "status": STATUS_APP_PAGE, "tool": "run-daily（载体判定）",
@@ -1440,14 +1653,19 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
         }
         if page == "verify_wall":
             missing = "mp.weixin.qq.com" in url.lower() and "chksm=" not in url
+            picture_link = "t=pages/image_detail" in url.lower()
             return {**base,
                     "status": STATUS_VERIFY_WALL, "text": "",
                     "evidence": ["微信返回「环境异常/去验证」页：0 字 0 图（未绕过验证）"],
                     "needs_manual": url, "chksm_missing": missing,
                     "retryable": not missing,
-                    "manual_reason": "链接缺 chksm 签名，微信要求验证" if missing else "微信要求验证（可能是访问过快）",
-                    "limits": ("微信对这条链接返回验证页（脚本不绕过验证）：请在电脑或手机微信里点开一次；"
-                               "想补进今天的日报，可在微信里打开后用「复制链接」重新转给自己（新链接带签名），再重跑 run-daily。")}
+                    "manual_reason": ("纯图帖分享链接没带签名，微信要求验证" if picture_link else
+                                      "链接缺 chksm 签名，微信要求验证" if missing else "微信要求验证（可能是访问过快）"),
+                    "limits": (("这是纯图帖（小绿书）的分享链接，没带签名，微信只给验证页（脚本不绕过验证）。"
+                                "想让它进日报：在微信里打开，把图片长按保存后作为图片发给自己（脚本会逐张交给 Agent 看），"
+                                "或在帖子里用「复制链接」发给自己再重跑 run-daily。") if picture_link else
+                               ("微信对这条链接返回验证页（脚本不绕过验证）：请在电脑或手机微信里点开一次；"
+                                "想补进今天的日报，可在微信里打开后用「复制链接」重新转给自己，再重跑 run-daily。"))}
         if page == "deleted":
             return {**base, "status": STATUS_DELETED, "text": "",
                     "evidence": ["页面提示内容已删除/违规不可见"],
@@ -1494,6 +1712,100 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
 
 
 IMAGE_FILE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic"}
+
+
+VIDEO_FILE_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
+
+
+def extract_file_text(path: Path) -> tuple[str, str]:
+    """v1.5.0：把文件里的文字抽出来（标准库优先，可选 pypdf / pdftotext）。抽不出返回 ("", "")。"""
+    suffix = path.suffix.lower()
+    try:
+        if suffix in {".txt", ".md", ".csv", ".json", ".srt", ".vtt"}:
+            raw = path.read_bytes()
+            for enc in ("utf-8-sig", "gb18030"):
+                try:
+                    return raw.decode(enc), "文本文件"
+                except UnicodeDecodeError:
+                    continue
+            return raw.decode("utf-8", errors="replace"), "文本文件"
+        if suffix in {".epub", ".docx"}:
+            import zipfile
+            from html import unescape
+            parts = []
+            with zipfile.ZipFile(path) as zf:
+                names = sorted(n for n in zf.namelist()
+                               if (suffix == ".epub" and n.lower().endswith((".xhtml", ".html", ".htm")))
+                               or (suffix == ".docx" and n == "word/document.xml"))
+                for name in names:
+                    markup = zf.read(name).decode("utf-8", errors="replace")
+                    markup = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", markup)
+                    markup = re.sub(r"(?i)</(p|div|h\d|li|w:p)>|<br\s*/?>", "\n", markup)
+                    parts.append(unescape(re.sub(r"<[^>]+>", "", markup)))
+            text = re.sub(r"\n\s*\n+", "\n\n", "\n".join(parts)).strip()
+            return text, "EPUB 文本" if suffix == ".epub" else "Word 文本"
+        if suffix == ".pdf":
+            try:
+                from pypdf import PdfReader  # type: ignore
+                reader = PdfReader(str(path))
+                text = "\n".join((page.extract_text() or "") for page in reader.pages).strip()
+                if text:
+                    return text, "PDF 文本"
+            except Exception:
+                pass
+            tool = shutil.which("pdftotext")
+            if tool:
+                done = subprocess.run([tool, "-layout", str(path), "-"], capture_output=True, timeout=120)
+                text = done.stdout.decode("utf-8", errors="replace").strip()
+                if text:
+                    return text, "PDF 文本"
+    except Exception:
+        return "", ""
+    return "", ""
+
+
+def extract_video_file(path: Path, evidence_dir: Path, rel: str) -> dict:
+    """v1.5.0：本地视频文件 → 用 ffmpeg 均匀抽几帧给宿主看图；没有 ffmpeg 就单列需人工。"""
+    tool = shutil.which("ffmpeg")
+    frames: list[Path] = []
+    if tool:
+        out_dir = evidence_dir / "images"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        duration = 0.0
+        probe = shutil.which("ffprobe")
+        if probe:
+            try:
+                done = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration",
+                                       "-of", "default=nw=1:nk=1", str(path)], capture_output=True, timeout=60)
+                duration = float(done.stdout.decode().strip() or 0)
+            except (ValueError, subprocess.SubprocessError, OSError):
+                duration = 0.0
+        points = [duration * (i + 0.5) / VIDEO_FRAME_COUNT for i in range(VIDEO_FRAME_COUNT)] if duration > 0 else [0.0]
+        for number, second in enumerate(points, start=1):
+            target = out_dir / f"frame{number:02d}.jpg"
+            try:
+                subprocess.run([tool, "-y", "-v", "error", "-ss", f"{second:.2f}", "-i", str(path),
+                                "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", str(target)],
+                               capture_output=True, timeout=120)
+            except (subprocess.SubprocessError, OSError):
+                continue
+            if target.is_file() and target.stat().st_size > 0:
+                frames.append(target)
+    if not frames:
+        return {
+            "status": STATUS_VIDEO_FILE, "tool": "run-daily（登记视频文件）", "text": "",
+            "evidence": [f"附件 {path.name}"], "evidence_files": [str(path)],
+            "needs_manual": str(path), "manual_reason": "本机没有 ffmpeg，抽不了画面",
+            "limits": "视频文件已归档，但本机没有 ffmpeg 抽帧：装 ffmpeg 后重跑，或自己看一次。声音不转写。",
+        }
+    return {
+        "status": STATUS_IMAGE_PENDING, "tool": "run-daily（ffmpeg 抽帧，待宿主看图）", "text": "",
+        "evidence": [f"附件 {path.name}；均匀抽 {len(frames)} 帧；声音未转写"],
+        "evidence_files": [str(path)] + [str(f) for f in frames],
+        "images": [{"index": i, "file": str(f), "desc": ""} for i, f in enumerate(frames, start=1)],
+        "image_review": "each",
+        "limits": "只看了抽出的画面帧，没听声音；须宿主逐帧看并 record-view 记描述。",
+    }
 
 
 def resolve_attachment(root: Path, day: date, rel: str) -> Path | None:
@@ -1669,6 +1981,7 @@ def command_run_daily(args: argparse.Namespace) -> int:
             command_ingest_zip, root=str(root), zip=args.zip, date=day.isoformat(),
             archive_dir=getattr(args, "archive_dir", None),
             no_archive=getattr(args, "no_archive", False),
+            allow_other_chat=getattr(args, "allow_other_chat", False),
         )
         if code != 0:
             logger.log(f"步骤① ingest-zip 失败：{ingest.get('error')}")
@@ -2009,7 +2322,7 @@ def command_daily_summary(args: argparse.Namespace) -> int:
             counts["image_text"] += 1
         elif carrier in VIDEO_CARRIERS:
             counts["videos"] += 1
-        elif kind == "note":
+        elif kind in ("note", "chat_record"):
             counts["notes"] += 1
 
     elapsed = None
@@ -2609,6 +2922,7 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_zip.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
     ingest_zip.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir 与产品默认）")
     ingest_zip.add_argument("--no-archive", action="store_true", help="本次禁用落盘存档（仅走数据目录归档）")
+    ingest_zip.add_argument("--allow-other-chat", action="store_true", help="允许处理不止一个发送者的导出（默认拒绝：那是和别人的聊天）")
     ingest_zip.set_defaults(func=command_ingest_zip)
 
     dedupe = sub.add_parser("dedupe-items", help="按链接、文字或附件路径做条目级去重")
@@ -2677,6 +2991,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_daily = sub.add_parser("run-daily", help="每日流水线：存档→归档→去重→逐条抽取→日摘草稿（幂等、可续跑、失败隔离、有预算）")
     run_daily.add_argument("--root", required=True)
     run_daily.add_argument("--zip", help="当天投喂 zip；可直接粘贴路径（带/不带引号）；已归档的同 zip 重跑只报 duplicate")
+    run_daily.add_argument("--allow-other-chat", action="store_true", help="允许处理不止一个发送者的导出（默认拒绝）")
     run_daily.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
     run_daily.add_argument("--budget", type=float, default=DEFAULT_BUDGET_SECONDS, help="本次运行总预算（秒），默认 1800")
     run_daily.add_argument("--item-timeout", type=float, default=DEFAULT_ITEM_TIMEOUT, help="单条抽取超时（秒），默认 90")

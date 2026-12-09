@@ -19,11 +19,11 @@ REQUIRED_PHRASES = [
     "破万卷：这是今天的聊天记录",
     "今日执行卡",
     "SKILL.md",
-    "coach-writing-standard.md",
+    "每日流程",
     "run-daily",
     "finish-daily",
     "小动作",
-    "zip",
+    "导出",
     "不上传",
 ]
 RETIRED_PHRASES = [
@@ -53,9 +53,7 @@ class ReminderPromptTests(unittest.TestCase):
     def _assert_run_card(self, text):
         for phrase in REQUIRED_PHRASES:
             self.assertIn(phrase, text)
-        self.assertIn("daily", text)
-        self.assertIn("extracts", text)
-        self.assertIn("give-up", text)
+        self.assertIn("日报", text)
         for phrase in RETIRED_PHRASES:
             self.assertNotIn(phrase, text)
 

@@ -107,7 +107,35 @@ function Find-TodayWeChatZip([string]$day) {
         $hits += @(Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue)
     }
     if (-not $hits -or $hits.Count -eq 0) { return $null }
-    return ($hits | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+    # v1.5.0：只选「自己发给自己」的导出；和别人的聊天（不止一个顶层发送者）绝不自动选进来。
+    $own = @($hits | Where-Object { Test-SelfChatZip $_.FullName })
+    if ($own.Count -eq 0) { return $null }
+    return ($own | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+}
+
+function Test-SelfChatZip([string]$path) {
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($path)
+        try {
+            $senders = @{}
+            foreach ($entry in $zip.Entries) {
+                if ($entry.FullName -notmatch '\.(txt|md)$') { continue }
+                $reader = New-Object System.IO.StreamReader($entry.Open(), [System.Text.Encoding]::UTF8)
+                try { $lines = $reader.ReadToEnd() -split "`r?`n" } finally { $reader.Dispose() }
+                for ($i = 0; $i -lt $lines.Count - 1; $i++) {
+                    $line = $lines[$i]
+                    if ($line -match '^\*\*(.+?)\*\*\s*·') { $senders[$Matches[1]] = 1; continue }
+                    if ($line -match '^·(\S.*?)\s*$' -and $lines[$i + 1].Trim() -match '^\d{4}年\d{1,2}月\d{1,2}日\s+\d{1,2}:\d{2}') {
+                        $senders[$Matches[1]] = 1
+                    }
+                }
+            }
+            return ($senders.Count -le 1)
+        }
+        finally { $zip.Dispose() }
+    }
+    catch { return $false }
 }
 
 function Should-AutoFindZip {

@@ -20,10 +20,23 @@ class RunCardTests(unittest.TestCase):
     def test_template_has_placeholders_and_rules(self):
         text = (SKILL / "references" / "daily-run-prompt.md").read_text(encoding="utf-8")
         for must in ("{{SKILL_DIR}}", "{{DATA_ROOT}}", "{{DATE}}", "{{ZIP_PATH}}",
-                     "SKILL.md", "coach-writing-standard.md", "gold", "run-daily",
-                     "finish-daily", "--give-up", "小动作", "今日材料",
-                     "看图能力理解画面", "SenseVoice-Small", "不编造", "不上传"):
+                     "SKILL.md", "每日流程", "run-daily", "finish-daily", "小动作",
+                     "看过", "不编造", "不上传", "破万卷：这是今天的聊天记录"):
             self.assertIn(must, text)
+
+    def test_card_is_short_and_procedure_lives_in_skill(self):
+        """v1.5.0：执行卡只放每天变化的东西＋一个指向 SKILL.md 的指针＋交付物，5–10 行。"""
+        text = (SKILL / "references" / "daily-run-prompt.md").read_text(encoding="utf-8")
+        lines = [line for line in text.splitlines() if line.strip()]
+        self.assertLessEqual(len(lines), 10)
+        self.assertLessEqual(len(text), 900)
+        for moved in ("pending-views", "record-view", "--give-up", "coach-profile.json", "## 红线", "必须"):
+            self.assertNotIn(moved, text)
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        for must in ("## 每日流程", "run-daily", "pending-views", "record-view", "finish-daily", "--give-up",
+                     "coach-writing-standard.md", "references/gold/", "coach-profile.json", "--force",
+                     "小动作", "不超过 400 字", "不上传", "不伪装微信客户端", "<请附上今天的微信聊天导出 zip>"):
+            self.assertIn(must, skill)
 
     def test_render_keeps_placeholders(self):
         text = powanjuan.render_daily_run_card(
@@ -37,7 +50,6 @@ class RunCardTests(unittest.TestCase):
         self.assertIn(powanjuan.PLACEHOLDER_ZIP, text)
         self.assertIn("run-daily", text)
         self.assertIn("finish-daily", text)
-        self.assertIn("--give-up", text)
 
     def test_render_fills_paths(self):
         text = powanjuan.render_daily_run_card(
@@ -61,8 +73,10 @@ class RunCardTests(unittest.TestCase):
             folder.mkdir(parents=True)
             older = folder / "聊天记录_20261204_100000.zip"
             newer = folder / "聊天记录_20261204_221335.zip"
-            older.write_bytes(b"PK\x03\x04old")
-            newer.write_bytes(b"PK\x03\x04new")
+            import zipfile
+            for path in (older, newer):
+                with zipfile.ZipFile(path, "w") as zf:
+                    zf.writestr("聊天记录.txt", "·我\n2026年12月4日 10:00\n今天的想法\n")
             import os
             os.utime(older, (1_000_000, 1_000_000))
             os.utime(newer, (2_000_000, 2_000_000))

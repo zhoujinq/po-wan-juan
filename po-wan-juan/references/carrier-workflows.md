@@ -25,13 +25,20 @@
 | `search.weixin.qq.com` 跳转页 | 微信内页 | 需人工（微信内页） |
 | QQ 邮箱等需登录页 | 需登录页 | 需人工（需登录） |
 
-纯图帖（小绿书）分享链接（`t=pages/image_detail`）通常不带 `chksm` 签名，微信只返回验证页；脚本不绕过，标「需人工（验证墙）」，提示把图片长按保存后作为图片发给自己，或在帖子里「复制链接」再发。
+纯图帖（小绿书）分享链接（`t=pages/image_detail`）通常不带 `chksm` 签名，微信只对微信客户端给内容；脚本不绕过，先从本机微信缓存补读（v1.5.1，见下），缓存里也没有才标「需人工（验证墙）」。用户直接「分享给自己」是对的，不要求他改转发方式。
+
+## v1.5.1：本机微信缓存补读与视频工具链
+
+- **为什么会有验证墙**：长格式分享链接（`?__biz&mid&idx&sn`，没有 `chksm`；纯图帖带 `from_masonry=1`，部分文章带 `scene=1&sharer_shareinfo`）微信只给微信客户端内容，任何普通浏览器/脚本都拿到「环境异常/去验证」页，与访问快慢无关（同一分钟里短链接和带签名的链接正常）。脚本不伪造签名、不改 UA、不点验证。
+- **本机微信缓存（`scripts/wechat_cache.py`）**：电脑微信内置浏览器（WeChatAppEx，Chromium 内核）把打开过的网页和图片存成标准 Chromium 磁盘缓存（`%APPDATA%\Tencent\xwechat\radium\web\profiles\*\Cache\Cache_Data`）。脚本按文件格式只读：不改微信文件、不读聊天数据库、不解密、不联网、不用 cookie。按 `__biz+mid+idx+sn` 认同一篇，图片按 mmbiz 图片 ID 认；缓存里缺的图再按公开图片地址下载，仍拿不到的如实计数。`config.wechat_cache=false` 可关闭（默认 Windows 开）。
+- **只在微信里点开过的才有**：从没在电脑微信里打开、或已被缓存淘汰的，仍是「需人工（验证墙）」并附链接。
+- **视频（`scripts/video_tools.py`）**：ffmpeg（winget `Gyan.FFmpeg` 用户级）抽帧、转 16k 音频；yt-dlp（`python -m pip install --user yt-dlp`）下载公开音视频，不带 cookie；SenseVoice-Small（sherpa-onnx int8，放 `%LOCALAPPDATA%\po-wan-juan\models\`）本机 CPU 转写，按 25 秒切段，逐字稿带时间戳存 `evidence/<ID>/asr-transcript.txt`，下载的音视频转写后删除。B 站降级链：UP主 CC → AI 字幕 → 用户导出 → 本机转写 → 无字幕。`doctor` 报告 ffmpeg / yt-dlp / 模型是否就绪。
 
 ## v1.4.0：脚本先做的事与状态分类
 
 - `run-daily` 已并行抓好正文（含微信「文字页」`text_page_info` 与「图片消息」`picture_page_info_list`），并把正文图片下载到 `archive/<日期>/evidence/<条目ID>/images/imgNN.*`（过小的分隔线/表情不计；多图另有 `contact-sheet.jpg` 总览）；聊天贴图直接用 `inbox/<日期>/解压/` 原件。
 - 宿主看图后用 `record-view` 记描述（`pending-views` 列清单）。mode=each（贴图、纯图帖、图片消息、正文少于 200 字）逐张记；mode=batch（长文配图）看一遍记一句整组说明。看全才算「已看画面」，否则 `finish-daily` 判 `image_unviewed`。
-- 微信返回「环境异常 / 去验证」页 → `需人工（验证墙）`：多因分享链接缺 `chksm` 签名。**不绕过**：不伪造签名、不改客户端标识、不自动点验证。用户在微信里点开一次即可；要补进日报，就在微信里打开后「复制链接」重新转给自己再重跑。带签名却被拦的会在本轮末尾慢速补抓一次。
+- 微信返回「环境异常 / 去验证」页 → `需人工（验证墙）`：多因分享链接缺 `chksm` 签名。**不绕过**：不伪造签名、不改客户端标识、不自动点验证。v1.5.1 起先查本机微信内置浏览器缓存（只读，见下节）；他在电脑微信里点开过的，重跑 run-daily 会自动补读。带签名却被拦的会在本轮末尾慢速补抓一次。
 - 支付宝/蚂蚁财富等 App 分享页 → `需人工（App内页）`；视频号 → `需人工（视频号）`；同一链接再次出现 → `重复（同 0xx）`；原文被删 → `内容已删除`。这些都**不算未读**，脚本在「今日材料」单列并附链接。
 
 ## 微信公众号纯文

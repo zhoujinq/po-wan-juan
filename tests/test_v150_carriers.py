@@ -210,17 +210,18 @@ class ExtractCarrierTests(unittest.TestCase):
 
     def test_video_file_without_ffmpeg_is_manual(self):
         (self.base / "v.mp4").write_bytes(b"fake")
-        original = powanjuan.shutil.which
-        powanjuan.shutil.which = lambda name: None
+        vt = powanjuan.video_tools()
+        original = vt.find_ffmpeg
+        vt.find_ffmpeg = lambda config=None, name="ffmpeg", environ=None: None
         try:
             out = self.extract({"type": "image", "carrier": "视频文件", "path": "附件/v.mp4"})
         finally:
-            powanjuan.shutil.which = original
+            vt.find_ffmpeg = original
         self.assertEqual(out["status"], "需人工（视频文件）")
 
 
 class PictureLinkGuidanceTests(unittest.TestCase):
-    def test_image_detail_wall_explains_how_to_get_images_in(self):
+    def test_image_detail_wall_never_asks_to_change_forwarding(self):
         class FA:
             def fetch_html(self, url, timeout=30):
                 return ("<html><body><div class='weui-msg'><h2>环境异常</h2>"
@@ -233,10 +234,12 @@ class PictureLinkGuidanceTests(unittest.TestCase):
                 Path(temp), date(2026, 12, 9),
                 {"id": "20261209-001", "type": "link",
                  "url": "https://mp.weixin.qq.com/s?__biz=X&mid=1&idx=1&sn=y&t=pages/image_detail&scene=1"},
-                {}, 30, FA(), None)
+                {"wechat_cache": False}, 30, FA(), None)
         self.assertEqual(out["status"], "需人工（验证墙）")
         self.assertIn("纯图帖", out["manual_reason"])
-        self.assertIn("作为图片发给自己", out["limits"])
+        self.assertIn("本机微信缓存", out["limits"])
+        for phrase in ("发给自己", "复制链接", "转给自己", "长按保存"):
+            self.assertNotIn(phrase, out["limits"])
         self.assertFalse(out["retryable"])
 
 

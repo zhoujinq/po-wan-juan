@@ -1,4 +1,4 @@
-﻿# 破万卷 v1.5.0 · 每日结果摘要弹窗
+﻿# 破万卷 v1.5.1 · 每日结果摘要弹窗
 # 读 powanjuan.py daily-summary 写出的 state/summary-<date>.json：
 #   标题「破万卷·今日结果」；正文＝耗时/分析范围/新增消息与四类计数/去重跳过/日报路径。
 #   自绘 WinForms 模态窗（ShowDialog），不自动关闭、不设倒计时；进程可由 finish-daily 后台拉起。

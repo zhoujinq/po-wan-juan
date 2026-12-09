@@ -34,7 +34,7 @@ def build(version: str, out_dir: Path) -> tuple[Path, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="打包破万卷 Skill 安装 zip")
-    parser.add_argument("--version", default="1.5.0")
+    parser.add_argument("--version", default="1.5.1")
     parser.add_argument("--out", default=str(REPO / "dist"))
     args = parser.parse_args()
     target, digest = build(args.version, Path(args.out).expanduser().resolve())

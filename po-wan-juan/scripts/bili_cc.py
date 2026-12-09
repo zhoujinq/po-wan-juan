@@ -40,7 +40,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 DEFAULT_CDP_PORT = 9222
 HELPER_HINT_PORT = "需开启Edge调试端口：运行 po-wan-juan\\scripts\\edge-debug-helper.ps1（会先征得确认再重启Edge）"
@@ -532,7 +532,7 @@ def fetch_subtitle(url_or_id: str, out_dir: Path, profile_dir: Path | None = Non
                    connect_port: int | None = DEFAULT_CDP_PORT, prefer: str = "cc",
                    timeout: float = 60.0, asr_cmd: str | None = None,
                    no_login: bool = False, user_export: str | Path | None = None,
-                   user_export_priority: bool = True) -> dict:
+                   user_export_priority: bool = True, asr_func=None) -> dict:
     """取一个 B站视频的字幕，按降级链尝试，返回可落盘的结果摘要（不含 cookie 值）。
 
     prefer="cc"：UP主 CC 优先；prefer="ai"：跳过 CC 直接 AI（用于降级实测）。
@@ -540,6 +540,8 @@ def fetch_subtitle(url_or_id: str, out_dir: Path, profile_dir: Path | None = Non
     user_export：用户贴的 VCaption 导出 .md/.srt 路径（零登录兜底）。
       user_export_priority=True（默认，用户显式贴时）：最先使用，不取 cookie；
       False：排在 CC/AI（需登录）之后、本地 ASR 之前。格式不识别给明确报错。
+    asr_func：v1.5.1 本机转写兜底，asr_func(url, out_dir) -> {ok, text_file, chars, error}
+      （破万卷传 video_tools.asr_url：yt-dlp 下音频 → SenseVoice-Small）。
     """
     started = time.monotonic()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -672,7 +674,20 @@ def fetch_subtitle(url_or_id: str, out_dir: Path, profile_dir: Path | None = Non
             elif export_error:
                 attempts.append({"level": "user-export", "result": "failed", "reason": export_error})
             asr_done = False
-            if not used_export and asr_cmd:
+            if not used_export and asr_func is not None:
+                try:
+                    got = asr_func(url_or_id, out_dir)
+                except Exception as exc:
+                    got = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                if got.get("ok") and got.get("text_file"):
+                    asr_done = True
+                    attempts.append({"level": "asr", "result": "ok", "model": got.get("model")})
+                    result.update(ok=True, level="asr", text_file=got["text_file"], chars=got.get("chars", 0),
+                                  subtitle_source="本机转写（yt-dlp 音频 + SenseVoice-Small）")
+                else:
+                    attempts.append({"level": "asr", "result": "failed",
+                                     "reason": redact(str(got.get("error") or "未知"), secrets)})
+            elif not used_export and asr_cmd:
                 exe = shutil.which(asr_cmd.split()[0].strip('"'))
                 if exe:
                     try:

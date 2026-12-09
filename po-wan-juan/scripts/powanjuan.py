@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.5.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.5.1：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -504,6 +504,10 @@ def is_app_inner_page(low: str) -> bool:
     return any(host == h or host.endswith("." + h) for h in APP_PAGE_HOSTS) or bool(APP_PAGE_PARAM_RE.search(low))
 
 
+OTHER_VIDEO_HOSTS = ("youtube.com", "youtu.be", "douyin.com", "iesdouyin.com", "ixigua.com",
+                     "kuaishou.com", "v.qq.com", "acfun.cn", "vimeo.com", "tiktok.com")
+
+
 def classify_url(value: str) -> str:
     low = value.lower()
     if "mp.weixin.qq.com" in low:
@@ -518,6 +522,8 @@ def classify_url(value: str) -> str:
         return "微信内页"
     if _host_in(low, LOGIN_PAGE_HOSTS):
         return "需登录页"
+    if _host_in(low, OTHER_VIDEO_HOSTS):
+        return "其他视频"
     if "xiaohongshu.com" in low or "xhslink.com" in low:
         return "小红书"
     if "zhihu.com" in low:
@@ -1402,10 +1408,10 @@ VIDEO_FRAME_COUNT = 8
 # 消息（没有可抓内容）→ 状态、原因、给用户的一句话
 CARD_STATUS = {
     "链接（无网址）": (STATUS_NO_URL, "导出只带了标题、没带网址",
-                    "这条链接在导出里只有标题没有网址：在微信里点开它，用「复制链接」重新发给自己，再重跑 run-daily。"),
-    "小程序": (STATUS_APP_PAGE, "小程序只能在微信里打开", "小程序消息网页端打不开：在微信里看一次，或截图发给自己后重跑。"),
-    "视频号": (STATUS_CHANNELS, "视频号只能在微信内打开", "视频号只能在微信里看：看一次，或录屏/截图发给自己后重跑。"),
-    "语音": (STATUS_VOICE, "导出不含语音内容", "语音消息导出里没有声音也没有文字：在微信里「转文字」后把文字发给自己。"),
+                    "微信导出里这条链接只有标题、没有网址，脚本读不到原文；列出来方便你在微信里看。"),
+    "小程序": (STATUS_APP_PAGE, "小程序只能在微信里打开", "小程序消息网页端打不开，脚本读不到；列出来方便你在微信里看。"),
+    "视频号": (STATUS_CHANNELS, "视频号只能在微信内打开", "视频号只能在微信里播放，脚本读不到；列出来方便你在微信里看。"),
+    "语音": (STATUS_VOICE, "导出不含语音内容", "微信导出里没有这条语音的声音和文字，脚本读不到。"),
 }
 STATUS_IMAGE_PENDING = "待看图"
 STATUS_IMAGE_VIEWED = "已看画面"
@@ -1474,11 +1480,83 @@ def write_extract(root: Path, day: date, item: dict, payload: dict) -> Path:
                 "first_id", "error", "needs_action", "login_path",
                 "images", "image_review", "image_batch_note", "images_failed", "images_skipped_small",
                 "images_truncated", "contact_sheet", "needs_manual", "manual_reason", "page_status",
-                "chksm_missing", "picture_page", "retryable"):
+                "chksm_missing", "picture_page", "retryable", "wechat_cache", "asr_chars", "asr_model"):
         if key in payload:
             record[key] = payload[key]
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
+
+
+WALL_LIMITS_PICTURE = ("纯图帖（小绿书）分享链接：微信只对微信客户端给内容，普通浏览器和脚本都只拿到「去验证」页"
+                       "（脚本不绕过验证）。本机微信缓存里也没有这篇——你在电脑微信里点开过的，重跑时会自动补读。")
+WALL_LIMITS_ARTICLE = ("微信对这条分享链接只给「去验证」页（只认微信环境，脚本不绕过验证）。"
+                       "本机微信缓存里也没有这篇——你在电脑微信里点开过的，重跑时会自动补读。")
+
+
+_VIDEO_TOOLS: dict = {}
+
+
+def video_tools():
+    """v1.5.1：本机视频工具（ffmpeg / yt-dlp / SenseVoice-Small）。测试可替换 _VIDEO_TOOLS["mod"]。"""
+    if "mod" not in _VIDEO_TOOLS:
+        _VIDEO_TOOLS["mod"] = load_sibling("video_tools")
+    return _VIDEO_TOOLS["mod"]
+
+
+def local_asr_func(config: dict, timeout: float):
+    """本机有 yt-dlp + ffmpeg + SenseVoice 才返回转写函数，否则 None（降级链如实记「不可用」）。"""
+    vt = video_tools()
+    if not (vt.ytdlp_command(config) and vt.find_ffmpeg(config) and vt.asr_available(config)):
+        return None
+    return lambda url, out_dir: vt.asr_url(url, Path(out_dir) / "asr", config, timeout=max(600, timeout * 10))
+
+
+def wechat_cache_enabled(config: dict) -> bool:
+    """v1.5.1：默认在 Windows 上启用只读的本机微信缓存补读；config.wechat_cache=false 关闭。"""
+    value = config.get("wechat_cache")
+    if value is None:
+        return os.name == "nt"
+    return bool(value)
+
+
+_WECHAT_CACHE = {}
+
+
+def wechat_cache_article(url: str, fa, config: dict, loader=None):
+    """验证墙兜底：在本机微信内置浏览器缓存里找同一篇（__biz/mid/idx/sn 相同），找到返回 (html, parsed, cache)。
+
+    只读缓存文件：不改微信文件、不读聊天数据库、不解密、不联网、不用 cookie。"""
+    try:
+        cache = _WECHAT_CACHE.get("cache")
+        if cache is None:
+            module = loader() if loader else load_sibling("wechat_cache")
+            dirs = config.get("wechat_cache_dirs")
+            cache = module.WeChatCache([Path(d) for d in dirs] if dirs else None)
+            _WECHAT_CACHE["cache"] = cache
+        found = cache.article_html(url)
+    except Exception:
+        return None
+    if not found:
+        return None
+    html, _cached_url = found
+    parsed = fa.parse_article_html(html, url)
+    if (parsed.get("page_status") or "ok") != "ok":
+        return None
+    if not (parsed.get("text") or "").strip() and not (parsed.get("content_images") or parsed.get("images")):
+        return None
+    return html, parsed, cache
+
+
+def cache_first_downloader(cache, network_download):
+    """图片先取本机微信缓存，缓存里没有再按原来的方式下载公开图片。"""
+    def download(image_url, referer, timeout):
+        data = None
+        try:
+            data = cache.image_bytes(image_url)
+        except Exception:
+            data = None
+        return data if data else network_download(image_url, referer, timeout)
+    return download
 
 
 def extract_one_item(root: Path, day: date, item: dict, config: dict,
@@ -1492,13 +1570,13 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
             "status": "全文已读（合并转发聊天记录）" if text.strip() else STATUS_NO_URL,
             "tool": "run-daily（合并转发原样保留）", "text": text,
             "evidence": [f"合并转发「{item.get('title') or '聊天记录'}」；{len(text)} 字；这是别人的原话，不是用户自己的随笔"],
-            "limits": "" if text.strip() else "导出里这条合并转发是空的：在微信里打开后截图或逐条转发给自己。",
+            "limits": "" if text.strip() else "导出里这条合并转发是空的，脚本读不到。",
             **({} if text.strip() else {"needs_manual": f"合并转发「{item.get('title') or '聊天记录'}」（{item.get('message_time') or '时间未知'}）"}),
         }
     if kind == "card":
         carrier = item.get("carrier", "")
         status, reason, hint = CARD_STATUS.get(
-            carrier, (f"{MANUAL_PREFIX}（{carrier}）", f"{carrier}消息没有可读内容", f"{carrier}消息导出里没有内容：需要的话在微信里看一次。"))
+            carrier, (f"{MANUAL_PREFIX}（{carrier}）", f"{carrier}消息没有可读内容", f"{carrier}消息导出里没有内容，脚本读不到。"))
         label = item.get("title") or carrier
         return {
             "status": status, "tool": "run-daily（消息判定）", "text": "",
@@ -1539,7 +1617,7 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                 "limits": "聊天里有这个文件，但导出 zip 里没有原件（导出时未勾选附件或文件未下载）。",
             }
         if abs_path.suffix.lower() in VIDEO_FILE_SUFFIXES:
-            return extract_video_file(abs_path, evidence_dir, rel)
+            return extract_video_file(abs_path, evidence_dir, rel, config)
         text, how = extract_file_text(abs_path)
         if text.strip():
             evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -1579,10 +1657,17 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                 connect_port=bili.get("connect_port"), prefer=bili.get("prefer", "cc"),
                 timeout=item_timeout,
                 user_export=user_export, user_export_priority=False,
+                asr_func=local_asr_func(config, item_timeout),
             )
             level = result.get("level", "none")
             if not result.get("ok"):
-                raise RuntimeError(f"B站取数失败：{result.get('error')}")
+                asr = local_asr_func(config, item_timeout)
+                got = asr(url, evidence_dir) if asr else {"ok": False}
+                if not got.get("ok"):
+                    raise RuntimeError(f"B站取数失败：{result.get('error')}")
+                result.update(ok=True, level="asr", text_file=got["text_file"], chars=got.get("chars", 0),
+                              subtitle_source="本机转写（yt-dlp 音频 + SenseVoice-Small）")
+                level = "asr"
             text = ""
             if result.get("text_file"):
                 text = Path(result["text_file"]).read_text(encoding="utf-8")
@@ -1594,7 +1679,9 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                 "none": "未读声音/未读全文（无字幕）",
             }[level]
             needs = result.get("needs_action")
-            limits = "" if level != "none" else "CC/AI/ASR 均不可得；未看画面。"
+            limits = ("" if level not in ("none", "asr") else
+                      "没有字幕，内容来自本机语音转写（SenseVoice-Small），专有名词可能有误；未看画面。" if level == "asr" else
+                      "CC/AI/本机转写均不可得；未看画面。")
             if needs:
                 # 可见降级：该条明确标注，降级链仍继续，绝不静默
                 status += "｜需B站登录/需开启Edge调试端口"
@@ -1614,12 +1701,14 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                 "subtitle_source": result.get("subtitle_source"),
                 "needs_action": needs, "login_path": result.get("login_path"),
             }
+        if carrier == "其他视频":
+            return extract_video_link(url, evidence_dir, config, item_timeout)
         if carrier == "视频号":
             return {
                 "status": STATUS_CHANNELS, "tool": "run-daily（载体判定）",
                 "text": "", "evidence": [url], "evidence_files": [],
                 "needs_manual": url, "manual_reason": "视频号只能在微信内打开",
-                "limits": "视频号链接只能在微信内打开；请在微信里看一次，或提供录屏/视频文件后重跑。",
+                "limits": "视频号链接只能在微信里播放，网页端拿不到视频（脚本不绕过）；列出来方便你在微信里看。",
             }
         if carrier in ("微信内页", "需登录页"):
             inner = carrier == "微信内页"
@@ -1628,29 +1717,37 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                 "text": "", "evidence": [url], "evidence_files": [],
                 "needs_manual": url,
                 "manual_reason": "微信搜一搜/问一问页只能在微信里打开" if inner else "需要登录才能看",
-                "limits": ("这是微信「搜一搜/问一问」页，只能在微信里打开；想补进日报就把答案截图发给自己。" if inner
-                           else "这个页面要登录才能看（脚本不使用你的登录凭据）：自己打开看一次，或截图发给自己。"),
+                "limits": ("这是微信「搜一搜/问一问」页，只能在微信里打开，脚本读不到；列出来方便你在微信里看。" if inner
+                           else "这个页面要登录才能看（脚本不使用你的登录凭据），脚本读不到；列出来方便你自己看。"),
             }
         if carrier == "App内页":
             return {
                 "status": STATUS_APP_PAGE, "tool": "run-daily（载体判定）",
                 "text": "", "evidence": [url], "evidence_files": [],
                 "needs_manual": url, "manual_reason": "App 内页，网页端只有启动页占位",
-                "limits": "App 内页（小程序/金融 App 分享页）网页端打不开内容；请在对应 App 里看一次，或截图转给自己。",
+                "limits": "App 内页（小程序/金融 App 分享页）网页端只有启动页，脚本读不到；列出来方便你在对应 App 里看。",
             }
         html = fa.fetch_html(url, timeout=int(item_timeout))
         parsed = fa.parse_article_html(html, url)
         page = parsed.get("page_status") or "ok"
+        cache_used = None
+        if page == "verify_wall" and wechat_cache_enabled(config):
+            cached = wechat_cache_article(url, fa, config)
+            if cached is not None:
+                html, parsed, cache_used = cached
+                page = parsed.get("page_status") or "ok"
         evidence_dir.mkdir(parents=True, exist_ok=True)
         (evidence_dir / "raw.html").write_text(html, encoding="utf-8")
         (evidence_dir / "text.txt").write_text(parsed["title"] + "\n\n" + parsed["text"], encoding="utf-8")
         (evidence_dir / "images.json").write_text(json.dumps(parsed["images"], ensure_ascii=False, indent=2), encoding="utf-8")
         base = {
-            "tool": "fetch_article.py（标准库）",
+            "tool": ("fetch_article.py + wechat_cache.py（本机微信缓存，只读）" if cache_used else "fetch_article.py（标准库）"),
             "title": parsed["title"] or item.get("title", ""),
             "page_status": page,
             "evidence_files": [str(evidence_dir / "raw.html"), str(evidence_dir / "text.txt")],
         }
+        if cache_used:
+            base["wechat_cache"] = True
         if page == "verify_wall":
             missing = "mp.weixin.qq.com" in url.lower() and "chksm=" not in url
             picture_link = "t=pages/image_detail" in url.lower()
@@ -1661,11 +1758,7 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                     "retryable": not missing,
                     "manual_reason": ("纯图帖分享链接没带签名，微信要求验证" if picture_link else
                                       "链接缺 chksm 签名，微信要求验证" if missing else "微信要求验证（可能是访问过快）"),
-                    "limits": (("这是纯图帖（小绿书）的分享链接，没带签名，微信只给验证页（脚本不绕过验证）。"
-                                "想让它进日报：在微信里打开，把图片长按保存后作为图片发给自己（脚本会逐张交给 Agent 看），"
-                                "或在帖子里用「复制链接」发给自己再重跑 run-daily。") if picture_link else
-                               ("微信对这条链接返回验证页（脚本不绕过验证）：请在电脑或手机微信里点开一次；"
-                                "想补进今天的日报，可在微信里打开后用「复制链接」重新转给自己，再重跑 run-daily。"))}
+                    "limits": WALL_LIMITS_PICTURE if picture_link else WALL_LIMITS_ARTICLE}
         if page == "deleted":
             return {**base, "status": STATUS_DELETED, "text": "",
                     "evidence": ["页面提示内容已删除/违规不可见"],
@@ -1675,10 +1768,13 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
         downloaded = {"files": [], "failed": [], "skipped_small": 0, "truncated": 0}
         downloader = getattr(fa, "download_images", None)
         if image_urls and downloader is not None:
+            extra = {}
+            if cache_used is not None and getattr(fa, "download_image", None) is not None:
+                extra["downloader"] = cache_first_downloader(cache_used, fa.download_image)
             downloaded = downloader(image_urls, evidence_dir / "images", url,
                                     max_images=int(config.get("max_images_per_item", MAX_IMAGES_PER_ITEM)),
                                     workers=int(config.get("image_workers", 6)),
-                                    timeout=min(30, max(5, int(item_timeout / 3))))
+                                    timeout=min(30, max(5, int(item_timeout / 3))), **extra)
         files = downloaded["files"]
         images = [{"index": f["index"], "file": f["file"], "url": f["url"], "desc": ""} for f in files]
         image_first = carrier in IMAGE_TEXT_CARRIERS or parsed.get("picture_page") or len(text) < SHORT_TEXT_CHARS
@@ -1700,13 +1796,17 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
             payload["status"] = STATUS_IMAGE_PENDING
             payload["limits"] = "意思主要在图里：须逐张看图并用 record-view 记画面描述（图里有字要抄出来）。"
         elif text:
-            payload["status"] = "全文已读"
+            payload["status"] = "全文已读（本机微信缓存）" if cache_used is not None else "全文已读"
             payload["limits"] = ("" if not files else
                                  "正文已读；配图已下载，须看一遍并用 record-view --batch 记一句整组画面说明。")
         else:
             payload["status"] = "仅摘要"
             failed_note = f"图片 {len(downloaded['failed'])} 张下载失败；" if downloaded["failed"] else ""
             payload["limits"] = f"页面无可抽正文且无可下载的图（{failed_note}可能登录墙/动态渲染）。"
+        if cache_used is not None:
+            payload["evidence"][0] = "本机微信缓存补读（只读，未绕过验证）；" + payload["evidence"][0]
+            if downloaded["failed"]:
+                payload["limits"] = (payload.get("limits", "") + f" 另有 {len(downloaded['failed'])} 张图本机缓存里没有、网上也下不到，未看到。").strip()
         return payload
     return {"status": "未读全文", "text": "", "limits": f"未知条目类型 {kind}"}
 
@@ -1764,48 +1864,71 @@ def extract_file_text(path: Path) -> tuple[str, str]:
     return "", ""
 
 
-def extract_video_file(path: Path, evidence_dir: Path, rel: str) -> dict:
-    """v1.5.0：本地视频文件 → 用 ffmpeg 均匀抽几帧给宿主看图；没有 ffmpeg 就单列需人工。"""
-    tool = shutil.which("ffmpeg")
-    frames: list[Path] = []
-    if tool:
-        out_dir = evidence_dir / "images"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        duration = 0.0
-        probe = shutil.which("ffprobe")
-        if probe:
-            try:
-                done = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration",
-                                       "-of", "default=nw=1:nk=1", str(path)], capture_output=True, timeout=60)
-                duration = float(done.stdout.decode().strip() or 0)
-            except (ValueError, subprocess.SubprocessError, OSError):
-                duration = 0.0
-        points = [duration * (i + 0.5) / VIDEO_FRAME_COUNT for i in range(VIDEO_FRAME_COUNT)] if duration > 0 else [0.0]
-        for number, second in enumerate(points, start=1):
-            target = out_dir / f"frame{number:02d}.jpg"
-            try:
-                subprocess.run([tool, "-y", "-v", "error", "-ss", f"{second:.2f}", "-i", str(path),
-                                "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", str(target)],
-                               capture_output=True, timeout=120)
-            except (subprocess.SubprocessError, OSError):
-                continue
-            if target.is_file() and target.stat().st_size > 0:
-                frames.append(target)
+def extract_video_file(path: Path, evidence_dir: Path, rel: str, config: dict | None = None) -> dict:
+    """本地视频文件 → ffmpeg 均匀抽帧（给宿主/豆包看图）＋ 音频本机转写（SenseVoice-Small）。
+
+    v1.5.1：工具按 config.video → PATH → winget 用户级位置查找；缺 ffmpeg 才单列需人工。"""
+    config = config or {}
+    vt = video_tools()
+    frames = vt.extract_frames(path, evidence_dir / "images", VIDEO_FRAME_COUNT, config) if vt.find_ffmpeg(config) else []
     if not frames:
         return {
             "status": STATUS_VIDEO_FILE, "tool": "run-daily（登记视频文件）", "text": "",
             "evidence": [f"附件 {path.name}"], "evidence_files": [str(path)],
             "needs_manual": str(path), "manual_reason": "本机没有 ffmpeg，抽不了画面",
-            "limits": "视频文件已归档，但本机没有 ffmpeg 抽帧：装 ffmpeg 后重跑，或自己看一次。声音不转写。",
+            "limits": "视频文件已归档，但本机没有 ffmpeg，抽不了画面也转不了声音：装好 ffmpeg 后重跑即可。",
         }
-    return {
-        "status": STATUS_IMAGE_PENDING, "tool": "run-daily（ffmpeg 抽帧，待宿主看图）", "text": "",
-        "evidence": [f"附件 {path.name}；均匀抽 {len(frames)} 帧；声音未转写"],
-        "evidence_files": [str(path)] + [str(f) for f in frames],
+    return _video_payload(vt, path, evidence_dir, frames, config, f"附件 {path.name}", [str(path)])
+
+
+def _video_payload(vt, media: Path, evidence_dir: Path, frames: list, config: dict,
+                   label: str, files: list[str]) -> dict:
+    asr = vt.asr_media(media, evidence_dir, config) if vt.asr_available(config) else {"ok": False, "error": "本机没有 SenseVoice-Small"}
+    text = Path(asr["text_file"]).read_text(encoding="utf-8") if asr.get("ok") else ""
+    heard = (f"声音已本机转写 {asr.get('chars', 0)} 字（SenseVoice-Small）" if text
+             else f"声音未转写（{asr.get('error') or '不可用'}）")
+    payload = {
+        "status": "全文已读（本地转写）" if text else STATUS_IMAGE_PENDING,
+        "tool": "run-daily（ffmpeg 抽帧" + (" + SenseVoice 转写" if text else "") + "，待宿主看图）",
+        "text": text,
+        "evidence": [f"{label}；均匀抽 {len(frames)} 帧；{heard}"],
+        "evidence_files": files + [str(f) for f in frames] + ([asr["text_file"]] if text else []),
         "images": [{"index": i, "file": str(f), "desc": ""} for i, f in enumerate(frames, start=1)],
         "image_review": "each",
-        "limits": "只看了抽出的画面帧，没听声音；须宿主逐帧看并 record-view 记描述。",
+        "limits": ("逐字稿是机器转写，专有名词可能有误；抽帧须宿主逐帧看并 record-view 记描述。" if text else
+                   "只看了抽出的画面帧，没听到声音；须宿主逐帧看并 record-view 记描述。"),
     }
+    if text:
+        payload["asr_chars"] = asr.get("chars", 0)
+        payload["asr_model"] = asr.get("model")
+    return payload
+
+
+def extract_video_link(url: str, evidence_dir: Path, config: dict, item_timeout: float) -> dict:
+    """其他公开视频链接（YouTube/抖音/西瓜等）→ yt-dlp 下 720p 以内视频 → 抽帧 + 本机转写。不带 cookie。"""
+    vt = video_tools()
+    got = vt.download_media(url, evidence_dir / "media", audio_only=False, config=config,
+                            timeout=max(600, item_timeout * 10))
+    if not got.get("ok"):
+        return {
+            "status": "未读声音/未读全文（视频下载失败）", "tool": "video_tools.py（yt-dlp）", "text": "",
+            "evidence": [url], "evidence_files": [],
+            "limits": f"{got.get('error') or 'yt-dlp 不可用'}；没看到画面也没听到声音。",
+        }
+    media = Path(got["file"])
+    frames = vt.extract_frames(media, evidence_dir / "images", VIDEO_FRAME_COUNT, config)
+    payload = _video_payload(vt, media, evidence_dir, frames, config, f"yt-dlp 下载 {media.name}", [])
+    if not config.get("video", {}).get("keep_media"):
+        try:
+            media.unlink()
+        except OSError:
+            pass
+    if not frames:
+        payload.pop("images", None)
+        payload.pop("image_review", None)
+        if not payload["text"]:
+            payload["status"] = "未读声音/未读全文（视频处理失败）"
+    return payload
 
 
 def resolve_attachment(root: Path, day: date, rel: str) -> Path | None:
@@ -1904,7 +2027,7 @@ def materials_section(day: date, extracts: list[dict], draft: bool = False) -> s
     if others:
         lines.append(f"- 不算未读：{'；'.join(others)}。")
     if manual:
-        lines.append("- 需你点开一次的链接（微信/对应 App 里打开即可；想补进日报就在微信里「复制链接」重新转给自己再重跑）：")
+        lines.append("- 脚本读不到的链接（只认微信/对应 App；你在电脑微信里点开过的公众号文章，重跑时会自动从本机微信缓存补读）：")
         for entry in manual:
             link = str(entry.get("needs_manual") or entry.get("source") or "")
             lines.append(f"  - {_short_id(entry)} {link}")
@@ -2254,7 +2377,7 @@ def latest_run_state(root: Path) -> dict | None:
 # videos=B站/视频号链接与视频文件；notes=随笔；images=存档记录 attachments.new。
 ARTICLE_CARRIERS = {"公众号文章", "知乎", "网页链接", "个人网页", "课程主页", "App内页"}
 IMAGE_TEXT_CARRIERS = {"公众号图文/纯图", "其他图文"}
-VIDEO_CARRIERS = {"B站视频", "视频号", "视频文件"}
+VIDEO_CARRIERS = {"B站视频", "视频号", "视频文件", "其他视频"}
 
 
 def command_daily_summary(args: argparse.Namespace) -> int:
@@ -2749,15 +2872,22 @@ def command_doctor(args: argparse.Namespace) -> int:
     root = root_path(args.root)
     config = load_config(root)
     checks: dict = {"python": {"ok": True, "version": sys.version.split()[0]}}
-    ytdlp = shutil.which("yt-dlp")
+    vt = video_tools()
+    tools = vt.tool_status(config)
+    ytdlp = vt.ytdlp_command(config)
     if ytdlp:
         try:
-            completed = subprocess.run([ytdlp, "--version"], capture_output=True, text=True, timeout=20)
-            checks["yt_dlp"] = {"ok": completed.returncode == 0, "version": completed.stdout.strip()}
+            completed = subprocess.run(ytdlp + ["--version"], capture_output=True, text=True, timeout=30)
+            checks["yt_dlp"] = {"ok": completed.returncode == 0, "version": completed.stdout.strip(), "command": tools["yt_dlp"]}
         except Exception as exc:
             checks["yt_dlp"] = {"ok": False, "error": str(exc)}
     else:
-        checks["yt_dlp"] = {"ok": False, "hint": "未安装 yt-dlp（仅诊断用；B站字幕走 CDP，不依赖它）"}
+        checks["yt_dlp"] = {"ok": False, "hint": "未安装 yt-dlp：python -m pip install --user -U yt-dlp（B站没字幕时下音频转写用）"}
+    checks["ffmpeg"] = {"ok": bool(tools["ffmpeg"]), "path": tools["ffmpeg"],
+                        **({} if tools["ffmpeg"] else {"hint": "未装 ffmpeg：winget install --id Gyan.FFmpeg -e --scope user"})}
+    checks["local_asr"] = {"ok": bool(tools["asr_model"] and tools["sherpa_onnx"]), "model": tools["asr_model"],
+                           "sherpa_onnx": tools["sherpa_onnx"]}
+    checks["wechat_cache"] = {"enabled": wechat_cache_enabled(config)}
     hints: list[str] = []
     if not args.skip_browser:
         bc = load_sibling("bili_cc")

@@ -112,6 +112,32 @@ class WeChatCacheReaderTests(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
 
+class WxgfTests(unittest.TestCase):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 6000
+
+    def test_decode_wxgf_pipes_hevc_stream_to_ffmpeg(self):
+        seen = {}
+
+        def run(args, input=None, **kwargs):
+            seen["args"], seen["input"] = args, input
+            return SimpleNamespace(returncode=0, stdout=self.PNG, stderr=b"")
+        data = b"wxgf" + b"\x01" * 20 + b"\x00\x00\x00\x01" + b"HEVCDATA"
+        self.assertEqual(wechat_cache.decode_wxgf(data, "ffmpeg", run), self.PNG)
+        self.assertTrue(seen["input"].startswith(b"\x00\x00\x00\x01"))
+        self.assertIn("hevc", seen["args"])
+        self.assertIsNone(wechat_cache.decode_wxgf(FAKE_JPEG, "ffmpeg", run))
+        self.assertIsNone(wechat_cache.decode_wxgf(data, None, run))
+
+    def test_downloader_decodes_wxgf_or_falls_back_to_network(self):
+        cache = SimpleNamespace(image_bytes=lambda url: b"wxgf....\x00\x00\x00\x01xx")
+        net = []
+        good = powanjuan.cache_first_downloader(cache, lambda u, r, t: net.append(u) or FAKE_JPEG, decoder=lambda d: self.PNG)
+        self.assertEqual(good(IMG1, "", 5), self.PNG)
+        bad = powanjuan.cache_first_downloader(cache, lambda u, r, t: net.append(u) or FAKE_JPEG, decoder=lambda d: None)
+        self.assertEqual(bad(IMG1, "", 5), FAKE_JPEG)
+        self.assertEqual(net, [IMG1])
+
+
 class FakeFA:
     def __init__(self):
         self.network_calls = []

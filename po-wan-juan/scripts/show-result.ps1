@@ -103,7 +103,7 @@ function Get-ResultMessage($summary, [string]$displayPath) {
     $lines += "共 $($summary.messages_new) 条消息（新增）：文章 $($summary.articles) 篇、图文 $($summary.image_text) 条、视频 $($summary.videos) 个、随笔 $($summary.notes) 条、贴图 $($summary.images) 张"
     $lines += "去重跳过 $($summary.messages_dup) 条"
     if ($null -ne $summary.unread) {
-        $lines += "未读 $($summary.unread) 条；需你手动打开 $($summary.manual) 条（不算未读，链接在日报末尾）；已看图 $($summary.images_viewed) 张"
+        $lines += "未读 $($summary.unread) 条；只能在微信或 App 里看的 $($summary.manual) 条（不算未读，链接在日报末尾）；已看图 $($summary.images_viewed) 张"
     }
     if ($summary.body_status -eq 'placeholder') { $lines += '正文待 Agent 撰写' }
     if ($displayPath) { $lines += ("日报：" + $displayPath) }

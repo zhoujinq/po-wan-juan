@@ -1558,14 +1558,21 @@ def wall_recheck(extract_file: Path, config: dict) -> bool:
     return str(status).startswith(STATUS_VERIFY_WALL)
 
 
-def cache_first_downloader(cache, network_download):
-    """图片先取本机微信缓存，缓存里没有再按原来的方式下载公开图片。"""
+def cache_first_downloader(cache, network_download, config: dict | None = None, decoder=None):
+    """图片先取本机微信缓存；缓存里是 wxgf（HEVC）就用本机 ffmpeg 解成 PNG；
+    缓存里没有或解不开，再按原来的方式下载公开图片。"""
     def download(image_url, referer, timeout):
         data = None
         try:
             data = cache.image_bytes(image_url)
         except Exception:
             data = None
+        if data and data[:4] == b"wxgf":
+            if decoder is not None:
+                data = decoder(data)
+            else:
+                module = load_sibling("wechat_cache")
+                data = module.decode_wxgf(data, video_tools().find_ffmpeg(config or {}))
         return data if data else network_download(image_url, referer, timeout)
     return download
 
@@ -1781,7 +1788,7 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
         if image_urls and downloader is not None:
             extra = {}
             if cache_used is not None and getattr(fa, "download_image", None) is not None:
-                extra["downloader"] = cache_first_downloader(cache_used, fa.download_image)
+                extra["downloader"] = cache_first_downloader(cache_used, fa.download_image, config)
             downloaded = downloader(image_urls, evidence_dir / "images", url,
                                     max_images=int(config.get("max_images_per_item", MAX_IMAGES_PER_ITEM)),
                                     workers=int(config.get("image_workers", 6)),
@@ -1984,7 +1991,7 @@ def materials_section(day: date, extracts: list[dict], draft: bool = False) -> s
 
     - 计数按状态类别；
     - 未读只算真正没读到的（含还没看的图）；
-    - 需人工（验证墙/App内页/视频号）、重复、内容已删除不算未读，单列；需人工附链接，方便点开一次。
+    - 需人工（验证墙/App内页/视频号）、重复、内容已删除不算未读，单列；需人工附链接，方便他自己看。
     """
     extracts = sorted(extracts, key=lambda e: str(e.get("id", "")))
     counts: dict[str, int] = {}
@@ -2034,7 +2041,7 @@ def materials_section(day: date, extracts: list[dict], draft: bool = False) -> s
         groups: dict[str, list[str]] = {}
         for entry in manual:
             groups.setdefault(str(entry.get("status")).replace(MANUAL_PREFIX, "").strip("（）"), []).append(_short_id(entry))
-        others.append("需你手动打开 " + "；".join(f"{k} {'/'.join(v)}" for k, v in groups.items()))
+        others.append("只能在微信或 App 里看 " + "；".join(f"{k} {'/'.join(v)}" for k, v in groups.items()))
     if others:
         lines.append(f"- 不算未读：{'；'.join(others)}。")
     if manual:
@@ -2558,7 +2565,7 @@ def result_message(summary: dict, root: Path | None = None) -> str:
     )
     lines.append(f"去重跳过 {summary.get('messages_dup', 0)} 条")
     if "unread" in summary:
-        lines.append(f"未读 {summary.get('unread', 0)} 条；需你手动打开 {summary.get('manual', 0)} 条（不算未读，链接在日报末尾）；"
+        lines.append(f"未读 {summary.get('unread', 0)} 条；只能在微信或 App 里看的 {summary.get('manual', 0)} 条（不算未读，链接在日报末尾）；"
                      f"已看图 {summary.get('images_viewed', 0)} 张")
     if summary.get("body_status") == "placeholder":
         lines.append("正文待 Agent 撰写")

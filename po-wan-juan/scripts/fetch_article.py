@@ -134,7 +134,7 @@ def extract_picture_page_images(html: str) -> list[str]:
 
 
 # v1.4.0：页面状态判定。验证墙只识别、不绕过：缺 chksm 签名的分享链接常被微信
-# 返回「环境异常 / 去验证」页，正文 0 字 0 图；这类条目交给使用者在微信里点开一次。
+# 返回「环境异常 / 去验证」页，正文 0 字 0 图；这类条目先查本机微信缓存（wechat_cache.py），仍没有才标需人工。
 VERIFY_WALL_RE = re.compile(r"环境异常")
 VERIFY_ACTION_RE = re.compile(r"去验证|完成验证")
 DELETED_RE = re.compile(

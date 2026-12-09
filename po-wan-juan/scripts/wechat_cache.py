@@ -208,6 +208,34 @@ class WeChatCache:
         return best or None
 
 
+WXGF_MAGIC = b"wxgf"
+HEVC_START = b"\x00\x00\x00\x01"
+
+
+def is_wxgf(data: bytes) -> bool:
+    """微信缓存里的图常是 wxgf 容器（内含 HEVC 码流），扩展名照写 jpg/png，看图工具打不开。"""
+    return bool(data) and data[:4] == WXGF_MAGIC
+
+
+def decode_wxgf(data: bytes, ffmpeg: str | None, run=None) -> bytes | None:
+    """把 wxgf 里的 HEVC 码流交给本机 ffmpeg 解成 PNG（经管道，不落临时文件）；失败返回 None。"""
+    if not is_wxgf(data) or not ffmpeg:
+        return None
+    start = data.find(HEVC_START)
+    if start < 0:
+        return None
+    import subprocess
+    run = run or subprocess.run
+    try:
+        done = run([ffmpeg, "-v", "error", "-f", "hevc", "-i", "pipe:0", "-frames:v", "1",
+                    "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+                   input=data[start:], capture_output=True, timeout=60)
+    except Exception:
+        return None
+    out = getattr(done, "stdout", b"") or b""
+    return out if out[:8] == b"\x89PNG\r\n\x1a\n" else None
+
+
 def stats(directories=None) -> dict:
     cache = WeChatCache(directories)
     return {"dirs": [str(c.dir) for c in cache.caches], "entries": sum(len(c.entries) for c in cache.caches),

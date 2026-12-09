@@ -310,7 +310,7 @@ class PipelineV140Tests(unittest.TestCase):
         self.assertIn(STRICT_BODY, final)
         self.assertIn("- 未读：无。", final)
         self.assertNotIn("本草稿由 run-daily 自动生成", final)
-        self.assertIn("需你手动打开 2 条", fin["popup"]["message"])
+        self.assertIn("只能在微信或 App 里看的 2 条", fin["popup"]["message"])
         self.assertIn("已看图 5 张", fin["popup"]["message"])
 
     def test_rerun_refreshes_materials_keeps_body(self):

@@ -109,11 +109,12 @@ class RunDailyTests(unittest.TestCase):
                 handle.writestr("附件/虚构图.jpg", b"\xff\xd8\xff\xd9")
         return str(path)
 
-    def run_daily(self, zip_path=None, day="2026-11-28", budget=1800, item_timeout=90):
+    def run_daily(self, zip_path=None, day="2026-11-28", budget=1800, item_timeout=90, video=True):
+        # 这些用例检查 B 站字幕链，按「解析视频」模式跑（v1.5.2 默认不解析视频）
         return self.call(
             powanjuan.command_run_daily,
             root=str(self.root), zip=zip_path, date=day,
-            budget=budget, item_timeout=item_timeout,
+            budget=budget, item_timeout=item_timeout, video=video,
         )
 
     def extracts(self, day="2026-11-28"):

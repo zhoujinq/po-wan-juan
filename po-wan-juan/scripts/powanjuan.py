@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.5.1：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.5.2：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -130,7 +130,9 @@ def render_daily_run_card(
     auto_zip: bool = False,
     environ: dict | None = None,
 ) -> str:
-    """用模板生成完整执行卡。未提供的路径保留占位符，不编造本机目录。"""
+    """用模板生成完整执行卡。未提供的路径保留占位符，不编造本机目录。
+
+    v1.5.2：执行卡不放 zip 路径；调用方给的 zip 只出现在 print-daily-prompt --json 的 zip_path。"""
     def _as_card_path(value: str | Path | None, placeholder: str) -> str:
         # 保留调用方给的斜杠形态，不强行 Path()，避免 Windows 把 /tmp/x 变成 \tmp\x。
         if not value:
@@ -149,6 +151,8 @@ def render_daily_run_card(
         root_for_tz = Path(data_root) if data_root else None
         day_obj = parse_day(None, root_for_tz)
         filled_day = day_obj.isoformat()
+    # v1.5.2：执行卡不再带 zip 路径——他先把 zip 路径单独发给 Agent，再粘贴执行卡。
+    # zip_path / auto_zip 只用于 JSON 输出里的 zip_path 字段，不写进执行卡。
     filled_zip = PLACEHOLDER_ZIP
     if zip_path:
         filled_zip = os.path.expanduser(str(zip_path).strip().strip('"').strip("'"))
@@ -161,11 +165,10 @@ def render_daily_run_card(
         template.replace("{{SKILL_DIR}}", filled_skill)
         .replace("{{DATA_ROOT}}", filled_root)
         .replace("{{DATE}}", filled_day)
-        .replace("{{ZIP_PATH}}", filled_zip)
         .replace("\r\n", "\n")
     )
 
-    filled_values = [value for value in (filled_skill, filled_root, filled_zip)
+    filled_values = [value for value in (filled_skill, filled_root)
                      if value and not value.startswith("<")]
     if filled_values and all("/" in value and "\\" not in value for value in filled_values):
         text = text.replace("\\", "/")
@@ -1402,6 +1405,7 @@ STATUS_LOGIN_PAGE = "需人工（需登录）"
 STATUS_NO_URL = "需人工（导出无网址）"
 STATUS_VOICE = "需人工（语音）"
 STATUS_VIDEO_FILE = "需人工（视频文件）"
+STATUS_VIDEO_SKIPPED = "视频未解析（默认模式）"
 STATUS_EXCERPT = "已读节选"
 FILE_TEXT_LIMIT = 30000  # 文件抽文字后进 extracts 的上限；全文另存 evidence/text.txt
 VIDEO_FRAME_COUNT = 8
@@ -1419,7 +1423,7 @@ STATUS_DELETED = "内容已删除"
 STATUS_DUPLICATE = "重复"
 MANUAL_PREFIX = "需人工"
 READ_OK_PREFIXES = ("全文已读", "用户原文", STATUS_IMAGE_VIEWED, STATUS_EXCERPT)
-NOT_UNREAD_PREFIXES = READ_OK_PREFIXES + (STATUS_DUPLICATE, MANUAL_PREFIX, STATUS_DELETED)
+NOT_UNREAD_PREFIXES = READ_OK_PREFIXES + (STATUS_DUPLICATE, MANUAL_PREFIX, STATUS_DELETED, STATUS_VIDEO_SKIPPED)
 SHORT_TEXT_CHARS = 200  # 正文少于此且有图：意思主要在图里，要逐张看
 MAX_IMAGES_PER_ITEM = 60
 IMAGE_DESC_MIN = 4
@@ -1547,6 +1551,17 @@ def wechat_cache_article(url: str, fa, config: dict, loader=None):
     return html, parsed, cache
 
 
+def video_recheck(extract_file: Path, item: dict, video_parse: bool) -> bool:
+    """v1.5.2：带 --video 重跑时，上次「视频未解析（默认模式）」的视频条目重新抽取（这次解析）。"""
+    if not video_parse or not item_is_video(item):
+        return False
+    try:
+        status = json.loads(extract_file.read_text(encoding="utf-8")).get("status", "")
+    except (OSError, ValueError):
+        return False
+    return str(status).startswith(STATUS_VIDEO_SKIPPED)
+
+
 def wall_recheck(extract_file: Path, config: dict) -> bool:
     """v1.5.1：上次是验证墙的条目，重跑时再查一次本机微信缓存（他可能刚在电脑微信里点开过）。"""
     if not wechat_cache_enabled(config):
@@ -1577,11 +1592,70 @@ def cache_first_downloader(cache, network_download, config: dict | None = None, 
     return download
 
 
+VIDEO_PARSE_KEY = "_video_parse"  # run-daily --video 时置 True，放在本次运行的 config 副本里（不写回 config.json）
+SKIPPABLE_VIDEO_CARRIERS = {"B站视频", "其他视频"}
+
+
+def video_parse_enabled(config: dict) -> bool:
+    return bool(config.get(VIDEO_PARSE_KEY))
+
+
+def item_is_video(item: dict, root: Path | None = None, day: date | None = None) -> bool:
+    """视频条目：B站链接、其他公开视频链接、聊天里的视频文件（视频号本就只能在微信里看，另算需人工）。"""
+    if item.get("type") == "link":
+        url = item.get("url", "")
+        carrier = classify_url(url) if url else item.get("carrier", "")
+        return carrier in SKIPPABLE_VIDEO_CARRIERS
+    if item.get("type") in ("image", "file"):
+        return (Path(item.get("path", "")).suffix.lower() in VIDEO_FILE_SUFFIXES
+                or item.get("carrier") == "视频文件")
+    return False
+
+
+def video_default_payload(item: dict, config: dict, bc=None) -> dict:
+    """v1.5.2 默认模式：不解析视频，只登记标题等轻量信息，标「视频未解析（默认模式）」（不算未读）。"""
+    url = item.get("url", "")
+    title = item.get("title") or ""
+    if not title and url and config.get("video", {}).get("default_mode_title", True):
+        if classify_url(url) == "B站视频" and bc is not None:
+            try:
+                kind, value = bc.extract_video_id(url)
+                view = bc.api_get(f"https://api.bilibili.com/x/web-interface/view?{kind}={value}",
+                                  {}, 10, send_cookies=False)
+                if view.get("code") == 0:
+                    title = (view.get("data") or {}).get("title") or ""
+            except Exception:
+                title = ""
+        else:
+            command = video_tools().ytdlp_command(config)
+            if command:
+                try:
+                    done = subprocess.run(command + ["--no-playlist", "--skip-download", "--no-cookies-from-browser",
+                                                     "--print", "title", url], capture_output=True, timeout=20)
+                    if done.returncode == 0:
+                        title = done.stdout.decode("utf-8", errors="replace").strip().splitlines()[0] if done.stdout.strip() else ""
+                except (subprocess.SubprocessError, OSError, IndexError):
+                    title = ""
+    label = title or url or Path(item.get("path", "")).name
+    return {
+        "status": STATUS_VIDEO_SKIPPED, "tool": "run-daily（默认不解析视频）",
+        "title": title, "text": "",
+        "evidence": [f"视频「{label}」；默认模式不解析（要解析：run-daily 加 --video，或对我说「解析视频」）"],
+        "evidence_files": [],
+        "limits": "默认模式不解析视频，只登记标题；不算未读。用户说「解析视频」时用 run-daily --video 补解析。",
+    }
+
+
 def extract_one_item(root: Path, day: date, item: dict, config: dict,
                      item_timeout: float, fa, bc) -> dict:
     """单条轻量抽取。任何异常向上抛，由 run-daily 隔离并记失败清单。"""
     kind = item.get("type")
     evidence_dir = root / "archive" / day.isoformat() / "evidence" / item["id"]
+    if not video_parse_enabled(config) and item_is_video(item):
+        if kind in ("image", "file") and resolve_attachment(root, day, item.get("path", "")) is None:
+            pass  # 导出里没有原件：照常记「无法访问」
+        else:
+            return video_default_payload(item, config, bc)
     if kind == "chat_record":
         text = item.get("text", "")
         return {
@@ -2007,6 +2081,8 @@ def materials_section(day: date, extracts: list[dict], draft: bool = False) -> s
         sid = _short_id(entry)
         if status.startswith(MANUAL_PREFIX):
             manual.append(entry)
+        elif status.startswith(STATUS_VIDEO_SKIPPED):
+            pass  # v1.5.2：默认不解析的视频单列在「不算未读」
         elif status.startswith(STATUS_DUPLICATE):
             first = str(entry.get("first_id") or "")
             if first and first.startswith(day.strftime("%Y%m%d")):
@@ -2033,6 +2109,9 @@ def materials_section(day: date, extracts: list[dict], draft: bool = False) -> s
         f"- 未读：{unread_line}。",
     ]
     others = []
+    skipped_videos = [_short_id(e) for e in extracts if str(e.get("status", "")).startswith(STATUS_VIDEO_SKIPPED)]
+    if skipped_videos:
+        others.append("视频未解析（默认模式） " + "/".join(skipped_videos))
     if duplicates:
         others.append("重复 " + "、".join(duplicates))
     if deleted:
@@ -2088,7 +2167,9 @@ def refresh_daily_materials(root: Path, day: date, final: bool = False) -> bool:
 
 def command_run_daily(args: argparse.Namespace) -> int:
     root = root_path(args.root)
-    config = load_config(root)
+    config = dict(load_config(root))
+    video_parse = bool(getattr(args, "video", False))
+    config[VIDEO_PARSE_KEY] = video_parse
     day = parse_day(args.date, root)
     budget = float(args.budget)
     item_timeout = float(args.item_timeout)
@@ -2106,7 +2187,8 @@ def command_run_daily(args: argparse.Namespace) -> int:
     run_state["runs"] = int(run_state.get("runs", 0)) + 1
     run_state["started_at"] = datetime.now(timezone.utc).isoformat()
     run_state["budget_seconds"] = budget
-    logger.log(f"run-daily 开始 date={day.isoformat()} budget={budget:.0f}s item_timeout={item_timeout:.0f}s 第{run_state['runs']}次运行")
+    logger.log(f"run-daily 开始 date={day.isoformat()} budget={budget:.0f}s item_timeout={item_timeout:.0f}s 第{run_state['runs']}次运行"
+               f" 视频模式={'解析' if video_parse else '默认不解析'}")
 
     fa = load_sibling("fetch_article")
     bc = load_sibling("bili_cc")
@@ -2186,7 +2268,7 @@ def command_run_daily(args: argparse.Namespace) -> int:
         target = extract_path(root, day, item_id)
         prior = run_state["items"].get(item_id, {})
         if target.exists() and not force and prior.get("status") not in ("failed", "retry") \
-                and not wall_recheck(target, config):
+                and not wall_recheck(target, config) and not video_recheck(target, item, video_parse):
             skipped_done += 1
             run_state["items"][item_id] = {"status": "done", "seconds": prior.get("seconds", 0), "resumed": True}
             continue
@@ -3149,6 +3231,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_daily.add_argument("--force", action="store_true",
                            help="v1.4.0：忽略已有抽取，全部重抽（回归/升级旧日数据用；不改已写好的日报正文）")
     run_daily.add_argument("--workers", type=int, default=None, help="网页/公众号并行抓取数（默认 config.fetch_workers 或 4）")
+    run_daily.add_argument("--video", action="store_true",
+                           help="v1.5.2：解析视频（默认不解析，视频条目标「视频未解析（默认模式）」）。用户说「解析视频」时加此开关")
     run_daily.add_argument("--notify", action="store_true",
                            help="结束后写结果摘要并弹「破万卷·今日结果」窗（默认关闭；Windows/macOS/Linux/stdout）；正式交付请用 finish-daily")
     run_daily.set_defaults(func=command_run_daily)

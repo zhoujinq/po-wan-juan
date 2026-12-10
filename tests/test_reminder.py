@@ -65,7 +65,8 @@ class ReminderPromptTests(unittest.TestCase):
             self._assert_run_card(completed.stdout)
             self.assertIn("<SKILL目录>", completed.stdout)
             self.assertIn("<数据目录>", completed.stdout)
-            self.assertIn("<请附上今天的微信聊天导出 zip>", completed.stdout)
+            self.assertIn("路径从上一条消息里取", completed.stdout)
+            self.assertNotIn("<请附上今天的微信聊天导出 zip>", completed.stdout)
             self.assertNotIn(str(data_root), completed.stdout)
             self.assertFalse(data_root.exists())
             self.assertNotIn("C:\\Users\\", completed.stdout)
@@ -112,14 +113,16 @@ class ReminderPromptTests(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", timeout=90, env=env,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
-            self.assertIn(str(own), completed.stdout)
+            # v1.5.2：执行卡不带 zip 路径，自动找到的 zip 也不写进卡
+            self.assertNotIn(str(own), completed.stdout)
             self.assertNotIn(str(other), completed.stdout)
+            self.assertNotIn(".zip", completed.stdout)
 
     def test_default_time_and_task_name_are_unchanged(self):
         text = SCRIPT.read_text(encoding="utf-8-sig")
         self.assertIn("[string]$Time = '22:00'", text)
         self.assertIn("$TaskName = '破万卷-每日投喂提醒'", text)
-        self.assertIn("$ScriptVersion = '1.3.0'", text)
+        self.assertIn("$ScriptVersion = '1.5.2'", text)
 
     def test_port_check_only_outputs_json_without_side_effects(self):
         with socket.socket() as sock:
@@ -147,7 +150,7 @@ class ReminderPromptTests(unittest.TestCase):
         self.assertIn("其余流程照常", completed.stdout)
         self.assertIn("破万卷：这是今天的聊天记录", completed.stdout)
         self.assertIn("今日执行卡", completed.stdout)
-        self.assertIn("请附上今天的微信聊天导出 zip", completed.stdout)
+        self.assertIn("先把今天微信导出 zip 的完整路径发给 Agent，再粘贴这份执行卡", completed.stdout)
         self.assertIn("点确定后", completed.stdout)
         self.assertIn("复制到剪贴板", completed.stdout)
         self.assertNotIn("今晚的记录，不必都由你读", completed.stdout)

@@ -156,7 +156,7 @@ class ExtractCarrierTests(unittest.TestCase):
 
     def extract(self, item):
         item = {"id": "20261209-001", **item}
-        return powanjuan.extract_one_item(self.root, self.day, item, {}, 30, None, None)
+        return powanjuan.extract_one_item(self.root, self.day, item, {"_video_parse": True}, 30, None, None)
 
     def test_cards_are_manual_not_unread(self):
         for carrier, status in (("链接（无网址）", "需人工（导出无网址）"), ("小程序", "需人工（App内页）"),

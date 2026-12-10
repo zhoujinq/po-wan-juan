@@ -19,7 +19,7 @@ SKILL = ROOT / "po-wan-juan"
 class RunCardTests(unittest.TestCase):
     def test_template_has_placeholders_and_rules(self):
         text = (SKILL / "references" / "daily-run-prompt.md").read_text(encoding="utf-8")
-        for must in ("{{SKILL_DIR}}", "{{DATA_ROOT}}", "{{DATE}}", "{{ZIP_PATH}}",
+        for must in ("{{SKILL_DIR}}", "{{DATA_ROOT}}", "{{DATE}}", "路径从上一条消息里取", "解析视频",
                      "SKILL.md", "每日流程", "run-daily", "finish-daily", "小动作",
                      "看过", "不编造", "不上传", "破万卷：这是今天的聊天记录"):
             self.assertIn(must, text)
@@ -29,13 +29,13 @@ class RunCardTests(unittest.TestCase):
         text = (SKILL / "references" / "daily-run-prompt.md").read_text(encoding="utf-8")
         lines = [line for line in text.splitlines() if line.strip()]
         self.assertLessEqual(len(lines), 10)
-        self.assertLessEqual(len(text), 900)
+        self.assertLessEqual(len(text), 1100)  # v1.5.2 卡片多一段视频模式说明（按他改好的文本）
         for moved in ("pending-views", "record-view", "--give-up", "coach-profile.json", "## 红线", "必须"):
             self.assertNotIn(moved, text)
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         for must in ("## 每日流程", "run-daily", "pending-views", "record-view", "finish-daily", "--give-up",
                      "coach-writing-standard.md", "references/gold/", "coach-profile.json", "--force",
-                     "小动作", "不超过 400 字", "不上传", "不伪装微信客户端", "<请附上今天的微信聊天导出 zip>"):
+                     "小动作", "不超过 400 字", "不上传", "不伪装微信客户端", "zip 路径取自上一条消息", "--video"):
             self.assertIn(must, skill)
 
     def test_render_keeps_placeholders(self):
@@ -47,7 +47,7 @@ class RunCardTests(unittest.TestCase):
         self.assertIn("2026-12-04", text)
         self.assertIn(powanjuan.PLACEHOLDER_SKILL_DIR, text)
         self.assertIn(powanjuan.PLACEHOLDER_DATA_ROOT, text)
-        self.assertIn(powanjuan.PLACEHOLDER_ZIP, text)
+        self.assertNotIn(powanjuan.PLACEHOLDER_ZIP, text)
         self.assertIn("run-daily", text)
         self.assertIn("finish-daily", text)
 
@@ -62,7 +62,7 @@ class RunCardTests(unittest.TestCase):
         self.assertIn("fake-skill", text)
         self.assertIn("SKILL.md", text)
         self.assertTrue("fake-data" in text and "2026-12-04.md" in text)
-        self.assertIn("chat.zip", text)
+        self.assertNotIn("chat.zip", text)  # v1.5.2：zip 路径不进执行卡
         self.assertNotIn(powanjuan.PLACEHOLDER_SKILL_DIR, text)
         self.assertNotIn("{{SKILL_DIR}}", text)
 

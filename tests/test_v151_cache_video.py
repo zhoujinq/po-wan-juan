@@ -388,7 +388,7 @@ class PipelineVideoTests(unittest.TestCase):
         (base / "v.mp4").write_bytes(b"fake")
         out = powanjuan.extract_one_item(self.root, date(2026, 12, 9),
                                          {"id": "20261209-001", "type": "image", "carrier": "视频文件", "path": "附件/v.mp4"},
-                                         {}, 30, None, None)
+                                         {"_video_parse": True}, 30, None, None)
         self.assertEqual(out["status"], "全文已读（本地转写）")
         self.assertIn("虚构的逐字稿", out["text"])
         self.assertEqual(len(out["images"]), 2)
@@ -400,7 +400,7 @@ class PipelineVideoTests(unittest.TestCase):
         self.use(FakeVT())
         out = powanjuan.extract_one_item(self.root, date(2026, 12, 9),
                                          {"id": "20261209-002", "type": "link", "url": "https://www.youtube.com/watch?v=fictional"},
-                                         {}, 30, None, None)
+                                         {"_video_parse": True}, 30, None, None)
         self.assertEqual(out["status"], "全文已读（本地转写）")
         self.assertFalse(list(self.root.rglob("video.mp4")))  # 下载的视频转写后删除
 
@@ -408,7 +408,7 @@ class PipelineVideoTests(unittest.TestCase):
         self.use(FakeVT(download_ok=False))
         out = powanjuan.extract_one_item(self.root, date(2026, 12, 9),
                                          {"id": "20261209-002", "type": "link", "url": "https://www.youtube.com/watch?v=fictional"},
-                                         {}, 30, None, None)
+                                         {"_video_parse": True}, 30, None, None)
         self.assertTrue(powanjuan.is_unread(out))
         self.assertIn("下载失败", out["status"])
 
@@ -426,7 +426,7 @@ class PipelineVideoTests(unittest.TestCase):
             out = powanjuan.extract_one_item(
                 self.root, date(2026, 12, 9),
                 {"id": "20261209-004", "type": "link", "url": "https://www.bilibili.com/video/BV1fictiona1/"},
-                {}, 30, None, bili_cc)
+                {"_video_parse": True}, 30, None, bili_cc)
         finally:
             bili_cc.cookies_from_cdp, bili_cc.api_get = orig_cookies, orig_api
         self.assertEqual(out["subtitle_level"], "asr")
@@ -450,7 +450,7 @@ class PipelineVideoTests(unittest.TestCase):
             out = powanjuan.extract_one_item(
                 self.root, date(2026, 12, 9),
                 {"id": "20261209-005", "type": "link", "url": "https://www.bilibili.com/video/BV1fictiona1/"},
-                {}, 30, None, bili_cc)
+                {"_video_parse": True}, 30, None, bili_cc)
         finally:
             bili_cc.cookies_from_cdp, bili_cc.api_get = orig_cookies, orig_api
         self.assertEqual(out["subtitle_level"], "cc")

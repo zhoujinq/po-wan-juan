@@ -17,12 +17,13 @@ param(
     [switch]$AutoZip,
     [switch]$NoAutoZip,
     [switch]$Uninstall,
-    [switch]$Version
+    [switch]$Version,
+    [switch]$CloseOlderOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
-$ScriptVersion = '1.3.0'
+$ScriptVersion = '1.5.2'
 $PlaceholderSkill = '<SKILL目录>'
 $PlaceholderRoot = '<数据目录>'
 $PlaceholderZip = '<请附上今天的微信聊天导出 zip>'
@@ -163,15 +164,9 @@ function Get-DailyRunCard {
     if ($DataRoot) {
         $rootValue = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($DataRoot)
     }
-    $zipValue = $PlaceholderZip
-    if ($Zip) {
-        $zipValue = $Zip.Trim().Trim('"').Trim("'")
-    }
-    elseif (Should-AutoFindZip) {
-        $found = Find-TodayWeChatZip $day
-        if ($found) { $zipValue = $found }
-    }
-    $card = $template.Replace('{{SKILL_DIR}}', $skillValue).Replace('{{DATA_ROOT}}', $rootValue).Replace('{{DATE}}', $day).Replace('{{ZIP_PATH}}', $zipValue)
+    # v1.5.2：执行卡不放 zip 路径（他先把 zip 路径单独发给 Agent，再粘贴执行卡）；
+    # -Zip / -AutoZip 只为兼容旧调用保留，不再写进执行卡。
+    $card = $template.Replace('{{SKILL_DIR}}', $skillValue).Replace('{{DATA_ROOT}}', $rootValue).Replace('{{DATE}}', $day)
     return ($card.TrimEnd() + "`n")
 }
 
@@ -187,7 +182,7 @@ function Test-EdgeDebugPort([int]$p) {
 }
 
 function Get-ReminderPrefix([bool]$portAvailable) {
-    $prefix = "点确定后，把下面这份完整执行卡复制到剪贴板，粘贴给任意 Agent 即可（即使是没有前后文的新对话）。也可以直接把今天的 zip 交给已经装了破万卷 Skill 的 Agent。没有新内容可点取消。"
+    $prefix = "点确定后，把下面这份完整执行卡复制到剪贴板。先把今天微信导出 zip 的完整路径发给 Agent，再粘贴这份执行卡（即使是没有前后文的新对话）。想让 Agent 解析视频，就在消息里说「解析视频」。没有新内容可点取消。"
     if (-not $portAvailable) {
         $prefix += "`n`n【B站字幕降级】今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）。开启方法：先在 edge://settings/system 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 po-wan-juan\scripts\edge-debug-helper.cmd 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。"
     }
@@ -278,6 +273,87 @@ function Show-NativeReminder {
     }
 }
 
+# ---- v1.5.2：提醒弹窗单实例。新弹窗启动时只关掉上一个还开着的破万卷提醒弹窗（按 PID 文件），不带 /T，不碰别的进程。----
+function Get-RuntimeDirectory {
+    if ($DataRoot) {
+        return (Join-Path ($PSCmdlet.GetUnresolvedProviderPathFromPSPath($DataRoot)) 'runtime')
+    }
+    $scriptDir = Split-Path -Parent $PSCommandPath
+    if ((Split-Path -Leaf $scriptDir) -eq 'runtime') { return $scriptDir }
+    $ctx = Get-ReminderContext
+    if ($ctx -and $ctx.data_root) { return (Join-Path ([string]$ctx.data_root) 'runtime') }
+    return $null
+}
+
+function Test-ReminderProcess([int]$ProcessId) {
+    # 只认「powershell 在跑 daily-reminder.ps1 / windows-reminder.ps1 的 -ShowReminder」这一种进程，PID 被复用也不误杀。
+    try {
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction Stop
+    }
+    catch { return $false }
+    if (-not $proc) { return $false }
+    $name = [string]$proc.Name
+    $cmd = [string]$proc.CommandLine
+    return (($name -ieq 'powershell.exe') -or ($name -ieq 'pwsh.exe')) -and
+           ($cmd -match '(?i)(daily|windows)-reminder\.ps1') -and ($cmd -match '(?i)-ShowReminder')
+}
+
+function Close-OlderReminderPopups([string]$RuntimeDir) {
+    $closed = @()
+    if (-not $RuntimeDir) { return $closed }
+    $pidFile = Join-Path $RuntimeDir 'reminder-popup.pid'
+    if (Test-Path -LiteralPath $pidFile) {
+        $raw = (Get-Content -LiteralPath $pidFile -Raw -ErrorAction SilentlyContinue)
+        $oldPid = 0
+        if ($raw -and [int]::TryParse($raw.Trim(), [ref]$oldPid) -and $oldPid -gt 0 -and $oldPid -ne $PID) {
+            if (Test-ReminderProcess $oldPid) {
+                try {
+                    Stop-Process -Id $oldPid -Force -ErrorAction Stop   # 只结束这一个 PID，不用 -T / 进程树
+                    $closed += $oldPid
+                }
+                catch { }
+            }
+        }
+    }
+    # 兜底：PID 文件丢失或被覆盖时，找命令行明确是提醒弹窗的其他 powershell 进程（同样只结束该 PID）。
+    $currentSession = (Get-Process -Id $PID).SessionId
+    try {
+        Get-CimInstance Win32_Process -Filter "(Name='powershell.exe' OR Name='pwsh.exe') AND SessionId=$currentSession" -ErrorAction Stop |
+            Where-Object { $_.ProcessId -ne $PID -and ($closed -notcontains [int]$_.ProcessId) } |
+            ForEach-Object {
+                $cmd = [string]$_.CommandLine
+                if (($cmd -match '(?i)(daily|windows)-reminder\.ps1') -and ($cmd -match '(?i)-ShowReminder')) {
+                    try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop; $closed += [int]$_.ProcessId } catch { }
+                }
+            }
+    }
+    catch { }
+    try {
+        New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
+        Set-Content -LiteralPath $pidFile -Value ([string]$PID) -Encoding ASCII
+    }
+    catch { }
+    return $closed
+}
+
+function Clear-ReminderPidFile([string]$RuntimeDir) {
+    if (-not $RuntimeDir) { return }
+    $pidFile = Join-Path $RuntimeDir 'reminder-popup.pid'
+    if (Test-Path -LiteralPath $pidFile) {
+        $raw = (Get-Content -LiteralPath $pidFile -Raw -ErrorAction SilentlyContinue)
+        if ($raw -and $raw.Trim() -eq [string]$PID) { Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+if ($CloseOlderOnly) {
+    # 只做单实例清理并报告关掉了哪些旧弹窗 PID：不弹窗、不建任务，供测试与排障。
+    [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+    $closed = Close-OlderReminderPopups (Get-RuntimeDirectory)
+    Clear-ReminderPidFile (Get-RuntimeDirectory)
+    Write-Output (@{ closed = @($closed); pid = $PID } | ConvertTo-Json -Compress)
+    exit 0
+}
+
 if ($PrintPrompt) {
     # 只打印完整执行卡：不弹窗、不创建计划任务，也不创建任何目录。
     [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
@@ -302,7 +378,27 @@ if ($PrintMessage) {
 }
 
 if ($ShowReminder) {
-    Show-NativeReminder
+    $reminderRuntime = Get-RuntimeDirectory
+    $reminderMutex = $null
+    $ownsMutex = $false
+    try {
+        $reminderMutex = New-Object System.Threading.Mutex($false, 'Local\PoWanJuanReminderPopup')
+        $ownsMutex = $reminderMutex.WaitOne(15000)
+    }
+    catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
+    catch { }
+    try {
+        $null = Close-OlderReminderPopups $reminderRuntime
+    }
+    finally {
+        if ($ownsMutex -and $reminderMutex) { $reminderMutex.ReleaseMutex() }
+    }
+    try {
+        Show-NativeReminder
+    }
+    finally {
+        Clear-ReminderPidFile $reminderRuntime
+    }
     exit 0
 }
 

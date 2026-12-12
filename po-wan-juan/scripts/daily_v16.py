@@ -504,11 +504,21 @@ def reader_lines(profile: dict) -> str:
 
 
 def profile_digest(profile: dict) -> str:
+    """评审用画像摘录：主线只给优先级和名字；facts 优先用 judge_truth（可写成不含人名的版本）。"""
     lines = []
-    for key in ("role_context", "main_lines", "facts", "priorities", "avoid", "tone"):
+    if profile.get("role_context"):
+        lines.append(f"- 身份：{profile['role_context']}")
+    if profile.get("main_lines"):
+        lines.append("- 主线（按优先级）：\n" + reader_lines(profile))
+    for fact in profile.get("facts") or []:
+        if isinstance(fact, dict):
+            truth = fact.get("judge_truth") or fact.get("truth") or ""
+            wrong = "、".join(fact.get("wrong_attributions") or [])
+            lines.append(f"- 事实（{fact.get('topic') or '未命名'}）：{truth}；常见误归因：{wrong}")
+    for key, label in (("avoid", "不要写"), ("tone", "语气")):
         value = profile.get(key)
         if value:
-            lines.append(f"- {key}: {json.dumps(value, ensure_ascii=False)}")
+            lines.append(f"- {label}：{json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value}")
     return "\n".join(lines) or "（画像缺失：按通用读者判断）"
 
 

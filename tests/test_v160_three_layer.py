@@ -353,6 +353,17 @@ class JudgeTests(Fixture):
             self.assertIn(word, text)
         self.assertTrue(str(result["prompt_file"]).startswith(str(self.root)))
 
+    def test_prompt_prefers_judge_truth_and_hides_main_line_notes(self):
+        prof = json.loads(json.dumps(FICTIONAL_PROFILE))
+        prof["facts"][0]["judge_truth"] = "虚构：消耗来自某位同事的做事方式"
+        prof["main_lines"][0]["note"] = "虚构私密备注Y"
+        (self.root / "profile" / "coach-profile.json").write_text(json.dumps(prof, ensure_ascii=False), encoding="utf-8")
+        code, result = call(powanjuan.command_judge_prompt, root=str(self.root), date=DAY)
+        text = Path(result["prompt_file"]).read_text(encoding="utf-8")
+        self.assertIn("某位同事的做事方式", text)
+        self.assertNotIn("具体的人和事", text)
+        self.assertNotIn("虚构私密备注Y", text)
+
     def test_evaluate_rules(self):
         s = self.sentences()
         good = json.loads(v16_support.pass_verdict(s))

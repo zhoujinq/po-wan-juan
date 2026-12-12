@@ -3089,6 +3089,11 @@ def command_notes_plan(args: argparse.Namespace) -> int:
     settings = v16_settings(root)
     workers = int(args.workers or settings.get("notes_workers") or 5)
     extracts = load_day_extracts(root, day)
+    host_only: list[str] = []
+    if getattr(args, "exclude_user_notes", False):
+        # 他自己写给自己的随笔可以不派给外部会话，由宿主自己写笔记（notes-collect --from 宿主目录）。
+        host_only = [e["id"] for e in extracts if str(e.get("status") or "").startswith("用户原文")]
+        extracts = [e for e in extracts if e["id"] not in host_only]
     batches = dv.plan_note_batches(extracts, workers, READ_OK_PREFIXES, pending_image_files)
     folder = root / "state" / f"notes-{day.isoformat()}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -3100,7 +3105,8 @@ def command_notes_plan(args: argparse.Namespace) -> int:
         task_file = folder / f"batch-{index:02d}.md"
         task_file.write_text(text, encoding="utf-8")
         tasks.append({"batch": index, "task_file": str(task_file), "ids": [e["id"] for e in batch]})
-    plan = {"date": day.isoformat(), "batches": tasks, "notes_dir": str(dv.notes_dir(root, day))}
+    plan = {"date": day.isoformat(), "batches": tasks, "notes_dir": str(dv.notes_dir(root, day)),
+            "host_only": host_only}
     (folder / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     emit({"ok": True, **plan,
           "next": ("每个 batch 派一个豆包工作 CLI 并行读全文（notes-run 会自动派），每个会话把笔记写到自己工作目录的 notes/ 下；"
@@ -3160,7 +3166,8 @@ def command_notes_run(args: argparse.Namespace, runner=None) -> int:
     root = root_path(args.root)
     day = parse_day(args.date, root)
     settings = v16_settings(root)
-    code, plan = call_captured(command_notes_plan, root=str(root), date=day.isoformat(), workers=args.workers)
+    code, plan = call_captured(command_notes_plan, root=str(root), date=day.isoformat(), workers=args.workers,
+                               exclude_user_notes=getattr(args, "exclude_user_notes", False))
     batches = plan.get("batches") or []
     if args.only_missing:
         dv = daily_v16()
@@ -3533,6 +3540,7 @@ def build_parser() -> argparse.ArgumentParser:
     np_.add_argument("--root", required=True)
     np_.add_argument("--date")
     np_.add_argument("--workers", type=int, default=None, help="并行批数（默认 config v16.notes_workers 或 5）")
+    np_.add_argument("--exclude-user-notes", action="store_true", help="他自己的随笔不派给外部会话，由宿主自己写笔记")
     np_.set_defaults(func=command_notes_plan)
 
     nr = sub.add_parser("notes-run", help="v1.6 阶段一：notes-plan → 并行派豆包工作 CLI 逐篇读全文 → notes-collect")
@@ -3541,6 +3549,7 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("--workers", type=int, default=None)
     nr.add_argument("--model", help="笔记用的豆包模型（默认 doubao-defaults.json）")
     nr.add_argument("--only-missing", action="store_true", help="只补派还缺笔记的批次")
+    nr.add_argument("--exclude-user-notes", action="store_true", help="他自己的随笔不派给豆包，由宿主自己写笔记后 notes-collect")
     nr.set_defaults(func=command_notes_run)
 
     nc = sub.add_parser("notes-collect", help="v1.6 收集各豆包会话 notes/ 下的逐篇笔记，校验后放进 memory/notes/<日期>/")

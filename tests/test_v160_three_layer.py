@@ -284,6 +284,12 @@ class NotesPipelineTests(Fixture):
         self.assertIn("not_keep_reason", task)
         self.assertIn("读者主线", task)
 
+    def test_plan_can_keep_user_notes_with_host(self):
+        code, plan = call(powanjuan.command_notes_plan, root=str(self.root), date=DAY, workers=2, exclude_user_notes=True)
+        ids = sorted(i[-3:] for b in plan["batches"] for i in b["ids"])
+        self.assertNotIn("001", ids)
+        self.assertEqual(plan["host_only"], ["20261130-001"])
+
     def test_notes_run_dispatches_in_parallel_and_collects(self):
         calls = []
 

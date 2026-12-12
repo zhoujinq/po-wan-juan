@@ -284,6 +284,15 @@ class NotesPipelineTests(Fixture):
         self.assertIn("not_keep_reason", task)
         self.assertIn("读者主线", task)
 
+    def test_task_reader_lines_omit_private_notes(self):
+        prof = dict(FICTIONAL_PROFILE, main_lines=[{"priority": "P2", "name": "解决难题的能力", "note": "虚构求职细节X"}])
+        (self.root / "profile" / "coach-profile.json").write_text(json.dumps(prof, ensure_ascii=False), encoding="utf-8")
+        code, plan = call(powanjuan.command_notes_plan, root=str(self.root), date=DAY, workers=1)
+        task = Path(plan["batches"][0]["task_file"]).read_text(encoding="utf-8")
+        self.assertIn("P2 解决难题的能力", task)
+        self.assertNotIn("虚构求职细节X", task)
+        self.assertNotIn("虚构：消耗来自", task)
+
     def test_plan_can_keep_user_notes_with_host(self):
         code, plan = call(powanjuan.command_notes_plan, root=str(self.root), date=DAY, workers=2, exclude_user_notes=True)
         ids = sorted(i[-3:] for b in plan["batches"] for i in b["ids"])

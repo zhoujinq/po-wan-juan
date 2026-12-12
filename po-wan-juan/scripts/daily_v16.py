@@ -494,7 +494,8 @@ def reader_lines(profile: dict) -> str:
         out = []
         for line in lines:
             if isinstance(line, dict):
-                out.append(f"- {line.get('priority') or ''} {line.get('name') or ''}：{line.get('note') or ''}".strip())
+                # 只给优先级和主线名，不带 note（note 可能含求职等私人细节，不派给外部会话）
+                out.append(f"- {line.get('priority') or ''} {line.get('name') or ''}".strip())
             else:
                 out.append(f"- {line}")
         return "\n".join(out)

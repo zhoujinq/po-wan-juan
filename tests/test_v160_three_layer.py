@@ -182,6 +182,12 @@ class StructureTests(unittest.TestCase):
         right = "你被消耗主要来自具体的人和事，不是钱。"
         body = v16_support.three_layer_body(["001"]).replace(v16_support.SUMMARY, v16_support.SUMMARY + right)
         self.assertNotIn("misattribution", rules(self.check(body, profile=FICTIONAL_PROFILE)[1]))
+        negated = "你被消耗来自具体的人和事，不是到手收入的差距。"
+        body = v16_support.three_layer_body(["001"]).replace(v16_support.SUMMARY, v16_support.SUMMARY + negated)
+        self.assertNotIn("misattribution", rules(self.check(body, profile=FICTIONAL_PROFILE)[1]))
+        mixed = "同学到手八千，你却被消耗，难受的不是那几千块。"
+        body = v16_support.three_layer_body(["001"]).replace(v16_support.SUMMARY, v16_support.SUMMARY + mixed)
+        self.assertIn("misattribution", rules(self.check(body, profile=FICTIONAL_PROFILE)[1]))
         # 没有画像 facts 时不判归因
         body = v16_support.three_layer_body(["001"]).replace(v16_support.SUMMARY, v16_support.SUMMARY + wrong)
         self.assertNotIn("misattribution", rules(self.check(body)[1]))

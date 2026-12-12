@@ -196,13 +196,28 @@ def attribution_violations(body: str, profile: dict) -> list[dict]:
         if not wrong:
             continue
         for pos, sentence in sentences:
-            if any(t in sentence for t in triggers) and any(w in sentence for w in wrong):
+            if any(t in sentence for t in triggers) and any(_affirmed(sentence, w) for w in wrong):
                 topic = str(fact.get("topic") or f"facts[{index}]")
                 out.append(_v("misattribution",
                               f"归因与画像事实不符（画像 facts：{topic}）：真实原因以画像记录为准，不要归到其他原因上。",
                               pos))
                 break
     return out
+
+
+NEGATION_RE = re.compile(r"(?:不是|并非|而非|不在|无关|不因为|不怪)[^，。；！？\n]{0,6}$")
+
+
+def _affirmed(sentence: str, word: str) -> bool:
+    """误归因词在句中至少有一处没有被「不是/并非/而非…」否定，才算归因。"""
+    start = 0
+    while True:
+        index = sentence.find(word, start)
+        if index < 0:
+            return False
+        if not NEGATION_RE.search(sentence[max(0, index - 10):index]):
+            return True
+        start = index + len(word)
 
 
 def read_ok(entry: dict, read_ok_prefixes: tuple, pending_fn) -> bool:

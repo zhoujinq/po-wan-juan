@@ -189,7 +189,9 @@ class CoachProfileTests(unittest.TestCase):
     def test_init_creates_blank_template_without_personal_info(self):
         self.assertTrue(self.profile.is_file())
         data = json.loads(self.profile.read_text(encoding="utf-8"))
-        self.assertEqual(data["schema_version"], 1)
+        self.assertEqual(data["schema_version"], 2)
+        self.assertEqual(data["main_lines"], [])
+        self.assertEqual(data["facts"], [])
         for field in ("role_context", "tone", "notes"):
             self.assertEqual(data[field], "")
         for field in ("focus_areas", "priorities", "avoid"):
@@ -284,8 +286,12 @@ class DraftPlaceholderTests(unittest.TestCase):
         self.assertNotIn("《", body)
         self.assertNotIn("》", body)
         self.assertNotIn("建议", body)
-        self.assertEqual(len([line for line in body.splitlines() if line.strip()]), 1)
-        self.assertLessEqual(len(re.sub(r"\s+", "", body)), 400)
+        # v1.6：三层占位骨架，摘要层只有一行占位
+        dv = powanjuan.daily_v16()
+        layers = dv.parse_layers(body)
+        self.assertEqual([x for x in layers["order"] if x in dv.LAYERS], list(dv.LAYERS))
+        self.assertEqual(len([line for line in layers[dv.LAYER_SUMMARY].splitlines() if line.strip()]), 1)
+        self.assertLessEqual(len(re.sub(r"\s+", "", layers[dv.LAYER_SUMMARY])), 400)
 
     def test_materials_titles_points_and_worth_in_nonbody(self):
         text = self.draft()
@@ -371,7 +377,7 @@ class RunDailyBriefTests(unittest.TestCase):
         self.assertTrue(result["draft_is_placeholder"])
         self.assertFalse(result["daily_valid"])
         brief = result["writing_brief"]
-        self.assertIn("个人认知教练", brief["positioning"])
+        self.assertIn("三层日报", brief["positioning"])
         self.assertTrue(brief["profile_file"].endswith("coach-profile.json"))
         self.assertTrue(brief["rules"])
         self.assertTrue(brief["forbidden"])

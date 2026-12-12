@@ -6,7 +6,7 @@
 python "<SKILL目录>\scripts\powanjuan.py" print-daily-prompt --root "<数据目录>" --date <日期> --zip "<zip路径>"
 ```
 
-执行卡会写明：先完整读 `<SKILL目录>\SKILL.md`、`<SKILL目录>\references\coach-writing-standard.md` 和 `references/gold/`；今天的 zip 与数据根目录；步骤是 `run-daily` 去重抽取 → 按写法标准只改日报「今日摘要」（先亮判断，结尾一个「小动作」）→ `finish-daily`（最多 3 轮；仍不过加 `--give-up` 弹窗）→ 成果落到 `daily/`、`memory/extracts/`、`archive/`、`notes/`。
+执行卡会写明：先完整读 `<SKILL目录>\SKILL.md`、`<SKILL目录>\references\coach-writing-standard.md` 和 `references/gold/`；今天的 zip 与数据根目录；步骤是 `run-daily` 去重抽取 → `notes-run` 并行派豆包工作 CLI 逐篇读全文写笔记 → 按写法标准写三层日报（今日摘要／今日收获／分类档案）→ `validate-daily --strict` → `judge-run`（与撰写不同的模型独立评审）→ `finish-daily`（最多 3 轮；仍不过加 `--give-up` 弹窗）→ 成果落到 `daily/`、`memory/extracts/`、`memory/notes/`、`archive/`、`notes/`。
 
 人的触发口令仍可以是「破万卷：这是今天的聊天记录」。没有新内容可略过。
 

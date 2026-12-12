@@ -14,6 +14,9 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import v16_support  # noqa: E402
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -162,13 +165,7 @@ class FakeFA:
         return None
 
 
-STRICT_BODY = (
-    "今天最值得带走的判断，是你自己写下的那句：先做小，再做大。上午读到的评测文章说，没有验收标准的演示都是烟花，"
-    "你没有停在点头，下午就把报表功能砍掉，只留一条能验收的主流程。这比多读十篇更说明你在长进。"
-    "往长了看，你过去容易把做得多当成做得好，今天第一次主动用能不能验收来定范围。晚上你说累但踏实，"
-    "这个踏实来自确定性，不来自热闹，以后犹豫要不要加功能时，可以先问问自己那天的踏实还在不在。"
-    "小动作：明天开工前，给主流程写一句验收标准，写不出来就先别加任何东西。"
-)
+STRICT_BODY = v16_support.three_layer_body(["002", "003", "004", "008", "009"])
 
 
 class PipelineV140Tests(unittest.TestCase):
@@ -304,6 +301,8 @@ class PipelineV140Tests(unittest.TestCase):
         self.assertEqual(self.extracts()["003"]["status"], "已看画面")
         self.assertEqual(self.extracts()["009"]["status"], "已看画面")
 
+        v16_support.write_notes(powanjuan, self.root, self.DAY)
+        v16_support.judge_pass(powanjuan, self.root, self.DAY)
         code, fin = self.call(powanjuan.command_finish_daily, root=str(self.root), date=self.DAY, limit=400,
                               agent_seconds=None, archive_dir=None, no_popup=True, give_up=False)
         self.assertEqual(code, 0, fin)

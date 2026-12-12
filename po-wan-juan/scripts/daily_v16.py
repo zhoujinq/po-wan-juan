@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+"""破万卷 v1.6：三层日报（今日摘要 / 今日收获 / 分类档案）的结构校验、覆盖率门控、
+反例回归规则、逐篇阅读笔记（阶段一）与独立评审（LLM-as-Judge）协议。
+
+只用标准库。所有 violations 只给规则名、提示和字符序号（或条目 ID），绝不回显正文原文。
+画像（profile/coach-profile.json）只在本机读取，内容不写进任何返回值以外的文件；
+评审提示词文件落在数据目录 state/ 下（本机私有目录），不进仓库。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import date
+from pathlib import Path
+
+LAYER_SUMMARY = "今日摘要"
+LAYER_GAINS = "今日收获"
+LAYER_ARCHIVE = "分类档案"
+LAYERS = (LAYER_SUMMARY, LAYER_GAINS, LAYER_ARCHIVE)
+CATEGORIES = ("课题", "点子", "新信息", "真知灼见", "时政热点", "技术突破")
+NOT_KEPT = "读过但不留"
+SUMMARY_LIMIT = 400
+GAINS_MIN, GAINS_MAX, GAINS_LIMIT = 8, 15, 1000
+NOT_KEPT_REASON_MIN = 6
+
+SOURCE_REF_RE = re.compile(r"〔\s*(\d{3}(?:\s*[、,，/]\s*\d{3})*)\s*〕")
+ITEM_LINE_RE = re.compile(r"^\s*(?:\d+\s*[.、)）]|[-*•])\s*")
+H2_RE = re.compile(r"^##\s+(.+?)\s*$")
+H3_RE = re.compile(r"^###\s+(.+?)\s*$")
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])")
+
+# 阶段一：逐篇笔记字段（豆包工作 CLI 并行产出，按条目 ID 落盘 memory/notes/<日期>/<ID>.json）
+NOTE_FIELDS = ("id", "read", "gist", "points", "category", "keep", "use_for_you", "not_keep_reason")
+NOTE_CATEGORIES = CATEGORIES + (NOT_KEPT,)
+
+JUDGE_DIMENSIONS = {
+    "logic": "逻辑：每一步推理是否成立，有没有断层、跳跃、强行拔高（把一件小事升华成人生道理）",
+    "specific": "具体：是否只对他、只对今天的材料成立；换个人、换一天也成立的空话套话判不合格",
+    "attribution": "归因：有没有揣测他的情绪、动机、潜意识；归因是否与画像 facts 记录的事实一致",
+    "faithful": "忠实：每条知识/判断能否在对应来源笔记里找到依据；有没有编造、夸大、张冠李戴",
+}
+JUDGE_ISSUES = {
+    "logic": "逻辑断层/强行拔高",
+    "generic": "空话套话（换个人也成立）",
+    "speculation": "揣测他的情绪或动机",
+    "misattribution": "归因错误（与画像事实不符）",
+    "unfaithful": "与来源不符或编造",
+    "banned": "出现禁用写法",
+}
+JUDGE_PASS_SCORE = 4
+
+BANNED_RULES = (
+    ("banned_small_action", re.compile(r"小动作"),
+     "v1.6 全面禁用「小动作」：确实重要才写一句「行动：……」，不重要就不写。"),
+    ("banned_fixed_lead", re.compile(r"今天最值得带走"),
+     "v1.6 不要固定开头「今天最值得带走的……」，直接写结论。"),
+)
+
+# 反例回归（12-10 旧日报暴露的错误类型，规则写成通用模式，不含任何私人原文）
+COUNTER_RULES = (
+    ("loss_frame", re.compile(r"(?:哪个|哪边|两边|左右|怎么选|选哪个|选哪边|怎样都|都)\s*(?:都)?\s*不(?:会)?(?:亏|吃亏)"),
+     "认知重构写反了：要写收益框架「选哪个都会赚」，不要写成损失规避「哪个都不亏」。"),
+    ("forced_uplift", re.compile(
+        r"从[^。！？\n]{0,24}小事[^。！？\n]{0,6}(?:里|中|上)?\s*(?:长|生|练|养)出"
+        r"|小事[^。！？\n]{0,12}(?:证明|说明|长出|练出)[^。！？\n]{0,12}(?:底气|自由|人生|命运|格局)"
+        r"|(?:底气|自由|格局)[^。！？\n]{0,8}(?:长|生)在小事"),
+     "逻辑断层/强行拔高：一件小事推不出底气、自由这类大结论；要么补上中间的推理，要么删掉。"),
+    ("contrived_action", re.compile(r"故意(?:不|别|少)(?:买|做|吃|去|用|花)"),
+     "刻意造作的练习（故意不买本来要买的东西之类）对他没用：行动必须真有必要，否则不写。"),
+    ("emotion_guess", re.compile(
+        r"真正(?:让你)?(?:难受|痛苦|焦虑|害怕|在意)的(?:也许|可能|其实|恐怕)"
+        r"|你(?:其实|内心|心里)(?:是在|是|在)?(?:害怕|恐惧|不甘|焦虑|渴望|自卑)"
+        r"|你(?:的)?潜意识|你内心深处|你骨子里"),
+     "揣测他的情绪或动机：只写材料里他自己说出的事实，不替他判断「真正难受的是什么」。"),
+)
+
+DEFAULT_ATTRIBUTION_TRIGGERS = ("内耗", "消耗", "被耗", "耗着", "耗尽", "心累")
+
+
+def compact_len(text: str) -> int:
+    return len(re.sub(r"\s+", "", text or ""))
+
+
+def body_sha(body: str) -> str:
+    norm = "\n".join(line.rstrip() for line in (body or "").strip().splitlines())
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def short_id(item_id: str) -> str:
+    return re.sub(r"^\d{8}-", "", str(item_id or ""))
+
+
+def parse_layers(body: str) -> dict:
+    """把「## 今日摘要」到 --- 之间的正文切成三层。body 不含「## 今日摘要」标题本身。
+
+    返回 {"今日摘要": str, "今日收获": str, "分类档案": str, "order": [...], "archive": {分类: str}}。
+    """
+    out: dict = {LAYER_SUMMARY: [], "order": [LAYER_SUMMARY]}
+    current = LAYER_SUMMARY
+    for line in (body or "").splitlines():
+        match = H2_RE.match(line.strip())
+        if match:
+            current = match.group(1).strip()
+            out["order"].append(current)
+            out.setdefault(current, [])
+            continue
+        out.setdefault(current, []).append(line)
+    for key in list(out):
+        if key != "order":
+            out[key] = "\n".join(out[key]).strip()
+    archive: dict[str, str] = {}
+    cur = None
+    for line in str(out.get(LAYER_ARCHIVE, "")).splitlines():
+        match = H3_RE.match(line.strip())
+        if match:
+            cur = match.group(1).strip()
+            archive.setdefault(cur, "")
+            continue
+        if cur is not None:
+            archive[cur] = (archive[cur] + "\n" + line).strip("\n")
+    out["archive"] = archive
+    return out
+
+
+def refs_in(text: str) -> list[str]:
+    ids: list[str] = []
+    for match in SOURCE_REF_RE.finditer(text or ""):
+        ids.extend(re.findall(r"\d{3}", match.group(1)))
+    return ids
+
+
+def gain_items(gains: str) -> list[str]:
+    items: list[str] = []
+    for line in (gains or "").splitlines():
+        if ITEM_LINE_RE.match(line):
+            items.append(ITEM_LINE_RE.sub("", line, count=1).strip())
+        elif line.strip() and items:
+            items[-1] += line.strip()
+    return items
+
+
+def archive_lines(section: str) -> list[str]:
+    return [ITEM_LINE_RE.sub("", l, count=1).strip() for l in (section or "").splitlines() if ITEM_LINE_RE.match(l)]
+
+
+def is_v16_body(body: str) -> bool:
+    order = parse_layers(body)["order"]
+    return LAYER_GAINS in order or LAYER_ARCHIVE in order
+
+
+def load_profile(root: Path | None) -> dict:
+    if not root:
+        return {}
+    path = Path(root) / "profile" / "coach-profile.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _v(rule: str, hint: str, position: int = 0, **extra) -> dict:
+    return {"rule": rule, "hint": hint, "position": position, **extra}
+
+
+def counter_violations(body: str, profile: dict | None = None) -> list[dict]:
+    """反例回归规则（通用模式）＋画像驱动的归因校验。旧格式正文同样适用。"""
+    out: list[dict] = []
+    for rule, pattern, hint in BANNED_RULES + COUNTER_RULES:
+        match = pattern.search(body or "")
+        if match:
+            out.append(_v(rule, hint, match.start()))
+    out.extend(attribution_violations(body, profile or {}))
+    return out
+
+
+def attribution_violations(body: str, profile: dict) -> list[dict]:
+    """画像 facts 里登记的「真实原因 vs 常见误归因」：同一句里出现触发词和误归因词即判不合格。
+    提示只引用 facts 的 topic，不回显正文，也不回显画像里的事实原文。"""
+    out: list[dict] = []
+    facts = profile.get("facts") if isinstance(profile, dict) else None
+    if not isinstance(facts, list):
+        return out
+    offset = 0
+    sentences = []
+    for sentence in re.split(r"(?<=[。！？!?\n])", body or ""):
+        sentences.append((offset, sentence))
+        offset += len(sentence)
+    for index, fact in enumerate(facts):
+        if not isinstance(fact, dict):
+            continue
+        wrong = [w for w in fact.get("wrong_attributions") or [] if isinstance(w, str) and w.strip()]
+        triggers = [t for t in fact.get("triggers") or DEFAULT_ATTRIBUTION_TRIGGERS if isinstance(t, str) and t.strip()]
+        if not wrong:
+            continue
+        for pos, sentence in sentences:
+            if any(t in sentence for t in triggers) and any(w in sentence for w in wrong):
+                topic = str(fact.get("topic") or f"facts[{index}]")
+                out.append(_v("misattribution",
+                              f"归因与画像事实不符（画像 facts：{topic}）：真实原因以画像记录为准，不要归到其他原因上。",
+                              pos))
+                break
+    return out
+
+
+def read_ok(entry: dict, read_ok_prefixes: tuple, pending_fn) -> bool:
+    status = str(entry.get("status") or "")
+    return status.startswith(read_ok_prefixes) and not pending_fn(entry)
+
+
+def structure_violations(body: str) -> list[dict]:
+    layers = parse_layers(body)
+    out: list[dict] = []
+    order = [name for name in layers["order"] if name in LAYERS]
+    if order != list(LAYERS):
+        return [_v("v16_structure",
+                   "v1.6 正文必须依次是三层：## 今日摘要 → ## 今日收获 → ## 分类档案（再接 --- 与今日材料）。")]
+    extra = [name for name in layers["order"] if name not in LAYERS]
+    if extra:
+        out.append(_v("v16_extra_heading", "三层之外不要再加二级标题；分类用「### 分类名」放在分类档案下。"))
+    summary = layers[LAYER_SUMMARY]
+    count = compact_len(summary)
+    if count == 0:
+        out.append(_v("summary_empty", "今日摘要不能为空：写结论。"))
+    elif count > SUMMARY_LIMIT:
+        out.append(_v("summary_too_long", f"今日摘要 {count} 字，超过 {SUMMARY_LIMIT} 字：只留结论。"))
+    if SOURCE_REF_RE.search(summary) or re.search(r"\[\d{8}-\d{3}\]|第\s*\d+\s*条|来源", summary):
+        out.append(_v("summary_has_source", "今日摘要只写结论，不标来源（来源编号放在今日收获每条末尾）。"))
+    if re.search(r"https?://|www\.", summary, re.IGNORECASE) or re.search(r"[《》]", summary):
+        out.append(_v("summary_has_title_or_link", "今日摘要不放书名号标题和链接。"))
+    if len(re.findall(r"行动[：:]", summary)) > 1:
+        out.append(_v("too_many_actions", "「行动：」最多一条，而且只在确实重要时才写。"))
+    items = gain_items(layers[LAYER_GAINS])
+    if not (GAINS_MIN <= len(items) <= GAINS_MAX):
+        out.append(_v("gains_count", f"今日收获要 {GAINS_MIN}–{GAINS_MAX} 条（编号列表），现在 {len(items)} 条。"))
+    gains_len = compact_len(layers[LAYER_GAINS])
+    if gains_len > GAINS_LIMIT:
+        out.append(_v("gains_too_long", f"今日收获合计 {gains_len} 字，超过 {GAINS_LIMIT} 字。"))
+    for number, item in enumerate(items, 1):
+        if "对你" not in item:
+            out.append(_v("gain_missing_use", f"今日收获第 {number} 条缺「对你有什么用」那一句。", item=number))
+        stripped = item.rstrip("。.；; ")
+        if not SOURCE_REF_RE.search(stripped) or not SOURCE_REF_RE.search(stripped[-24:]):
+            out.append(_v("gain_missing_source", f"今日收获第 {number} 条末尾要标来源编号，如〔006〕。", item=number))
+    archive = layers["archive"]
+    missing = [c for c in CATEGORIES if c not in archive]
+    if missing:
+        out.append(_v("archive_missing_category",
+                      "分类档案要有六个分类（没有内容写「无」）：缺 " + "、".join(missing) + "。"))
+    if NOT_KEPT not in archive:
+        out.append(_v("archive_missing_not_kept", f"分类档案最后要有「### {NOT_KEPT}」：读过但不留的每条一句理由（没有写「无」）。"))
+    for line in archive_lines(archive.get(NOT_KEPT, "")):
+        reason = SOURCE_REF_RE.sub("", line).strip(" ：:。")
+        if not refs_in(line):
+            out.append(_v("not_kept_no_source", "「读过但不留」每条要带来源编号。"))
+        elif compact_len(reason) < NOT_KEPT_REASON_MIN:
+            out.append(_v("not_kept_no_reason",
+                          f"「读过但不留」每条要有一句具体的不留理由（证明读过），{','.join(refs_in(line))} 太短。"))
+    for category in CATEGORIES:
+        for line in archive_lines(archive.get(category, "")):
+            if not refs_in(line):
+                out.append(_v("archive_missing_source", f"分类档案「{category}」每条要带来源编号。"))
+                break
+    return out
+
+
+def coverage_report(body: str, extracts: list[dict], read_ok_prefixes: tuple, pending_fn) -> dict:
+    """覆盖率门控：每条读到全文的条目都要在今日收获或分类档案（含读过但不留）出现；
+    引用没读到的条目＝编造，直接判不合格。"""
+    layers = parse_layers(body)
+    by_sid = {short_id(e.get("id")): e for e in extracts}
+    ok_ids = sorted(sid for sid, e in by_sid.items() if read_ok(e, read_ok_prefixes, pending_fn))
+    cited_gains = set(refs_in(layers.get(LAYER_GAINS, "")))
+    cited_archive = set(refs_in(layers.get(LAYER_ARCHIVE, "")))
+    cited = cited_gains | cited_archive
+    missing = [sid for sid in ok_ids if sid not in cited]
+    unknown = sorted(sid for sid in cited if sid not in by_sid)
+    unread = sorted(sid for sid in cited if sid in by_sid and sid not in ok_ids)
+    kept_out = set(refs_in(layers["archive"].get(NOT_KEPT, "")))
+    return {
+        "read_ok": len(ok_ids),
+        "covered": len(ok_ids) - len(missing),
+        "coverage": round((len(ok_ids) - len(missing)) / len(ok_ids), 4) if ok_ids else 1.0,
+        "missing": missing,
+        "cited_unknown": unknown,
+        "cited_unread": unread,
+        "in_gains": sorted(cited_gains & set(ok_ids)),
+        "not_kept": sorted(kept_out & set(ok_ids)),
+        "category_counts": {c: len(archive_lines(layers["archive"].get(c, ""))) for c in CATEGORIES + (NOT_KEPT,)},
+    }
+
+
+def coverage_violations(report: dict) -> list[dict]:
+    out = []
+    if report["missing"]:
+        out.append(_v("coverage_missing",
+                      "这些读到全文的条目在今日收获和分类档案里都没出现，也没写不留理由：" + "、".join(report["missing"]) + "。",
+                      ids=report["missing"]))
+    if report["cited_unknown"]:
+        out.append(_v("cited_unknown", "引用了今天不存在的条目编号：" + "、".join(report["cited_unknown"]) + "。",
+                      ids=report["cited_unknown"]))
+    if report["cited_unread"]:
+        out.append(_v("cited_unread",
+                      "引用了没读到的条目（需人工/未读/视频未解析等），等于编造内容：" + "、".join(report["cited_unread"])
+                      + "。没读到的只在今日材料里如实标注。", ids=report["cited_unread"]))
+    return out
+
+
+# ---------------- 阶段一：逐篇阅读笔记 ----------------
+
+def notes_dir(root: Path, day: date) -> Path:
+    return Path(root) / "memory" / "notes" / day.isoformat()
+
+
+def validate_note(note: dict, sid: str | None = None) -> list[str]:
+    problems = []
+    if not isinstance(note, dict):
+        return ["不是 JSON 对象"]
+    for field in ("id", "gist", "category"):
+        if not str(note.get(field) or "").strip():
+            problems.append(f"缺 {field}")
+    if sid and short_id(note.get("id")) != sid:
+        problems.append("id 与文件名不一致")
+    if note.get("category") and note.get("category") not in NOTE_CATEGORIES:
+        problems.append("category 不在六类＋读过但不留之内")
+    if note.get("category") == NOT_KEPT or note.get("keep") is False:
+        if compact_len(str(note.get("not_keep_reason") or "")) < NOT_KEPT_REASON_MIN:
+            problems.append("不留但没写理由")
+    if note.get("read") is False:
+        problems.append("笔记自称没读全文")
+    return problems
+
+
+def notes_status(root: Path, day: date, extracts: list[dict], read_ok_prefixes: tuple, pending_fn) -> dict:
+    folder = notes_dir(root, day)
+    ok_ids = sorted(short_id(e.get("id")) for e in extracts if read_ok(e, read_ok_prefixes, pending_fn))
+    missing, invalid = [], {}
+    for sid in ok_ids:
+        path = next(iter(sorted(folder.glob(f"*{sid}.json"))), None) if folder.is_dir() else None
+        if not path:
+            missing.append(sid)
+            continue
+        try:
+            note = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            invalid[sid] = ["JSON 解析失败"]
+            continue
+        problems = validate_note(note, sid)
+        if problems:
+            invalid[sid] = problems
+    return {"dir": str(folder), "expected": len(ok_ids), "missing": missing, "invalid": invalid,
+            "ok": not missing and not invalid}
+
+
+def notes_violations(status: dict) -> list[dict]:
+    out = []
+    if status["missing"]:
+        out.append(_v("notes_missing", "阶段一逐篇笔记缺：" + "、".join(status["missing"])
+                      + "。先跑 notes-plan 派豆包并行读全文，再 notes-collect。", ids=status["missing"]))
+    if status["invalid"]:
+        out.append(_v("notes_invalid", "这些笔记字段不合格：" + "；".join(f"{k}（{'/'.join(v)}）" for k, v in status["invalid"].items()),
+                      ids=sorted(status["invalid"])))
+    return out
+
+
+NOTE_TASK_TEMPLATE = """# 破万卷 v1.6 阶段一：逐篇读全文、写结构化阅读笔记（第 {batch}/{batches} 批）
+
+你是破万卷的阅读助手。下面每个文件是一条今天的材料（JSON 抽取，字段 text 是正文；images[].desc 是看图记录；
+status 是读取状态）。请逐条完整读完 text 和全部 images[].desc，不要只看开头，然后为每一条写一份结构化笔记。
+
+要求：
+1. 只根据文件里实际有的内容写；没读到的不要编。正文被截断、只有节选的如实写在 gist 里。
+2. 每条笔记写成一个 JSON 文件，放在当前工作目录的 notes 子目录下，文件名＝条目 ID（如 notes/{example}.json），UTF-8。
+3. 字段（全部必填，中文）：
+   - "id": 条目完整 ID（文件名里的那串）
+   - "read": true（确实读完了全文才写 true）
+   - "title": 标题（随笔没有标题写「随笔」）
+   - "gist": 2–4 句话写清这条到底讲了什么（具体，有数字/人名/机制就保留）
+   - "points": 3–6 条具体的知识点、判断或新信息（字符串数组；每条能独立看懂）
+   - "category": 从「课题、点子、新信息、真知灼见、时政热点、技术突破、读过但不留」里选一个最贴切的
+   - "keep": 有保留价值写 true；纯情绪图、广告、重复、空洞鸡汤写 false
+   - "use_for_you": 一句话：对下面这位读者有什么用（对照他的主线）；没用就写「无」
+   - "not_keep_reason": keep=false 时写一句具体理由（说明它讲了什么所以不留，证明读过）；keep=true 写空字符串
+4. 不要改动或删除任何输入文件，不要访问网络，不要输出与任务无关的文件。
+5. 全部写完后，在回复里列出写好的文件名清单。
+
+读者主线（本机画像摘录，按优先级）：
+{reader}
+
+本批条目文件（只读）：
+{files}
+"""
+
+
+def plan_note_batches(extracts: list[dict], workers: int, read_ok_prefixes: tuple, pending_fn) -> list[list[dict]]:
+    items = [e for e in extracts if read_ok(e, read_ok_prefixes, pending_fn)]
+    workers = max(1, min(int(workers or 1), len(items) or 1))
+
+    def weight(e: dict) -> int:
+        return len(str(e.get("text") or "")) + 120 * len(e.get("images") or []) + 200
+
+    batches: list[list[dict]] = [[] for _ in range(workers)]
+    loads = [0] * workers
+    for entry in sorted(items, key=weight, reverse=True):
+        k = loads.index(min(loads))
+        batches[k].append(entry)
+        loads[k] += weight(entry)
+    return [sorted(b, key=lambda e: str(e.get("id"))) for b in batches if b]
+
+
+def notes_digest(root: Path, day: date) -> str:
+    """把当天全部笔记拼成撰写阶段二用的底稿（本机 state/ 下，不进仓库）。"""
+    lines = [f"# 破万卷 {day.isoformat()} 逐篇笔记汇总（阶段二撰写底稿，本机私有）", ""]
+    for path in sorted(notes_dir(root, day).glob("*.json")):
+        try:
+            note = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        sid = short_id(note.get("id") or path.stem)
+        lines.append(f"## 〔{sid}〕{note.get('title') or ''}｜{note.get('category')}｜keep={note.get('keep')}")
+        lines.append(f"- 讲了什么：{note.get('gist')}")
+        for point in note.get("points") or []:
+            lines.append(f"  - {point}")
+        if note.get("use_for_you"):
+            lines.append(f"- 对他的用处：{note.get('use_for_you')}")
+        if note.get("not_keep_reason"):
+            lines.append(f"- 不留理由：{note.get('not_keep_reason')}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+# ---------------- 独立评审（LLM-as-Judge） ----------------
+
+def judge_sentences(body: str) -> list[dict]:
+    """把今日摘要和今日收获逐句编号（S01…），评审必须逐句给结论，不能跳。"""
+    layers = parse_layers(body)
+    out: list[dict] = []
+    for layer in (LAYER_SUMMARY, LAYER_GAINS):
+        text = layers.get(layer, "")
+        chunks = gain_items(text) if layer == LAYER_GAINS else [p for p in text.splitlines() if p.strip()]
+        for chunk in chunks:
+            for sentence in SENTENCE_SPLIT_RE.split(chunk):
+                sentence = sentence.strip()
+                if compact_len(SOURCE_REF_RE.sub("", sentence)) >= 4:
+                    out.append({"sid": f"S{len(out) + 1:02d}", "layer": layer, "text": sentence})
+    return out
+
+
+JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
+
+你是独立评审，不是作者，也不要替作者改写。只做一件事：按下面的评分标准逐句审这份日报的「今日摘要」和「今日收获」，
+输出严格的 JSON。不要修改、创建或删除任何文件，不要访问网络。
+
+## 读者是谁（本机画像摘录，只用于判断「具体」和「归因」）
+{profile}
+
+## 评分标准（rubric）
+逐句检查，每句给出 ok（true/false）和 issues（可多选，取值见下），并用一句话说明 why：
+- logic：逻辑断层、跳跃或强行拔高——例如从一件小事直接推出「底气」「人生」之类的大结论，中间没有推理。
+- generic：空话套话——换一个人、换一天也成立的句子（如「保持学习」「关注健康」「要有长期主义」）。
+- speculation：揣测他的情绪、动机、潜意识（如「你真正难受的也许是……」「你其实害怕……」），材料里他没说过的不算事实。
+- misattribution：归因与画像 facts 不符（例如把某种消耗归到画像明确说「不是原因」的事情上）。
+- unfaithful：与来源笔记不符、夸大或编造（每条收获末尾〔编号〕指向下方来源笔记，逐条核对）。
+- banned：出现「小动作」「今天最值得带走的」这类禁用写法，或刻意造作的练习（如故意不买本来要买的东西）、把认知重构写成损失框架（「哪个都不亏」而不是「选哪个都会赚」）。
+
+另外给四个维度各打 1–5 分（5 最好）：
+{dimensions}
+
+判定：任何一句有 issue，或任何维度低于 {pass_score} 分，verdict 就是 "FAIL"，并在 problems 里逐条写出要改什么（具体到句子编号，写清怎么改）。
+全部句子都没问题且四个维度都 ≥{pass_score} 分才是 "PASS"。宁严勿松。
+
+## 待审句子（必须对每个编号都给结论，一个都不能漏）
+{sentences}
+
+## 来源笔记（今日收获引用的条目）
+{notes}
+
+## 输出格式（只输出这一个 JSON，不要任何其它文字）
+```json
+{{"verdict": "PASS 或 FAIL",
+  "scores": {{"logic": 1-5, "specific": 1-5, "attribution": 1-5, "faithful": 1-5}},
+  "sentences": [{{"sid": "S01", "ok": true, "issues": [], "why": "一句话"}}],
+  "problems": ["S03：……怎么改"],
+  "comment": "两三句总体评价"}}
+```
+"""
+
+
+def reader_lines(profile: dict) -> str:
+    lines = profile.get("main_lines") if isinstance(profile, dict) else None
+    if isinstance(lines, list) and lines:
+        out = []
+        for line in lines:
+            if isinstance(line, dict):
+                out.append(f"- {line.get('priority') or ''} {line.get('name') or ''}：{line.get('note') or ''}".strip())
+            else:
+                out.append(f"- {line}")
+        return "\n".join(out)
+    focus = profile.get("focus_areas") if isinstance(profile, dict) else None
+    return "\n".join(f"- {x}" for x in focus) if focus else "（画像未填主线：按通用读者判断）"
+
+
+def profile_digest(profile: dict) -> str:
+    lines = []
+    for key in ("role_context", "main_lines", "facts", "priorities", "avoid", "tone"):
+        value = profile.get(key)
+        if value:
+            lines.append(f"- {key}: {json.dumps(value, ensure_ascii=False)}")
+    return "\n".join(lines) or "（画像缺失：按通用读者判断）"
+
+
+def build_judge_prompt(body: str, profile: dict, notes_text: str) -> tuple[str, list[dict]]:
+    sentences = judge_sentences(body)
+    prompt = JUDGE_PROMPT_TEMPLATE.format(
+        profile=profile_digest(profile),
+        dimensions="\n".join(f"- {k}：{v}" for k, v in JUDGE_DIMENSIONS.items()),
+        pass_score=JUDGE_PASS_SCORE,
+        sentences="\n".join(f"- {s['sid']}（{s['layer']}）{s['text']}" for s in sentences),
+        notes=notes_text or "（无笔记）",
+    )
+    return prompt, sentences
+
+
+def extract_json(text: str) -> dict | None:
+    text = text or ""
+    candidates = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start >= 0 and end > start:
+        candidates.append(text[start:end + 1])
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            continue
+    return None
+
+
+def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
+    """不信任评审自报的 verdict：按逐句结论和分数在本地重新判定。"""
+    issues: list[str] = []
+    if not isinstance(verdict, dict):
+        return {"pass": False, "issues": ["评审输出不是合法 JSON，按不通过处理（重跑评审）。"], "scores": {}}
+    scores = verdict.get("scores") if isinstance(verdict.get("scores"), dict) else {}
+    for dim in JUDGE_DIMENSIONS:
+        try:
+            value = float(scores.get(dim))
+        except (TypeError, ValueError):
+            issues.append(f"缺维度分：{dim}")
+            continue
+        if value < JUDGE_PASS_SCORE:
+            issues.append(f"维度 {dim} 只有 {value:g} 分（需 ≥{JUDGE_PASS_SCORE}）")
+    judged = {}
+    for row in verdict.get("sentences") or []:
+        if isinstance(row, dict) and row.get("sid"):
+            judged[str(row["sid"])] = row
+    expected = [s["sid"] for s in sentences]
+    skipped = [sid for sid in expected if sid not in judged]
+    if skipped:
+        issues.append("评审漏审句子：" + "、".join(skipped))
+    flagged = []
+    for sid in expected:
+        row = judged.get(sid)
+        if not row:
+            continue
+        tags = [t for t in (row.get("issues") or []) if isinstance(t, str) and t.strip()]
+        if row.get("ok") is False or tags:
+            flagged.append(sid)
+            label = "/".join(JUDGE_ISSUES.get(t, t) for t in tags) or "评审判不合格"
+            issues.append(f"{sid}：{label}——{str(row.get('why') or '').strip()}")
+    for problem in verdict.get("problems") or []:
+        if isinstance(problem, str) and problem.strip() and problem.strip() not in issues:
+            issues.append("评审意见：" + problem.strip())
+    stated = str(verdict.get("verdict") or "").upper()
+    hard_fail = bool(skipped or flagged) or any(i.startswith(("维度", "缺维度")) for i in issues)
+    passed = stated == "PASS" and not hard_fail
+    if stated != "PASS" and not hard_fail:
+        issues.append("评审结论为 FAIL")
+    return {"pass": passed, "issues": [] if passed else issues, "scores": scores,
+            "flagged": flagged, "skipped": skipped, "stated_verdict": stated}

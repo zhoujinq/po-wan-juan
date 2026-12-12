@@ -1,0 +1,83 @@
+[
+  {
+    "id": "20261124-001",
+    "read": true,
+    "title": "随笔",
+    "gist": "睡够了再学，学进去的才算数。",
+    "points": [
+      "睡够了再学"
+    ],
+    "category": "真知灼见",
+    "keep": true,
+    "use_for_you": "备考期规则",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261124-002",
+    "read": true,
+    "title": "【虚构】睡眠与记忆",
+    "gist": "虚构文章：深睡与记忆巩固、睡眠不足对学习效率的影响。",
+    "points": [
+      "深睡阶段把白天学的内容转进长期记忆",
+      "连续睡不足六小时，第二天学习效率下降约三成",
+      "睡前一小时看屏幕会推迟入睡"
+    ],
+    "category": "新信息",
+    "keep": true,
+    "use_for_you": "备考期保睡眠",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261124-003",
+    "read": true,
+    "title": "错题截图",
+    "gist": "看图：三道错题都错在同一个公式的适用条件上。",
+    "points": [
+      "三道题错在同一个公式的适用条件"
+    ],
+    "category": "新信息",
+    "keep": true,
+    "use_for_you": "补一个知识点比刷新题更值",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261124-004",
+    "read": true,
+    "title": "【虚构】考前怎么复习错题",
+    "gist": "虚构文章：间隔复习与考前两周的做题策略。",
+    "points": [
+      "错题隔一天、三天、一周各重做一遍",
+      "考前两周少做新题、多做错题"
+    ],
+    "category": "课题",
+    "keep": true,
+    "use_for_you": "排复习计划",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261124-005",
+    "read": true,
+    "title": "随笔",
+    "gist": "离考试还有十二天，今天停了两个下班后的饭局。",
+    "points": [
+      "停掉两个饭局"
+    ],
+    "category": "点子",
+    "keep": true,
+    "use_for_you": "保护晚上时间",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261124-006",
+    "read": true,
+    "title": "随笔",
+    "gist": "又刷了半小时短视频，有点懊恼。",
+    "points": [
+      "刷了半小时短视频"
+    ],
+    "category": "读过但不留",
+    "keep": false,
+    "use_for_you": "",
+    "not_keep_reason": "当时的情绪记录，事实已在收获第 3 条用到"
+  }
+]

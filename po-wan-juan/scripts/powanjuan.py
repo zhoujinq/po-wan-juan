@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.5.2：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.6.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.5.2"
+VERSION = "1.6.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -1091,14 +1091,18 @@ COACH_PROFILE_RELATIVE = Path("profile") / "coach-profile.json"
 COACH_PROFILE_FIELDS = (
     "schema_version", "role_context", "focus_areas", "priorities", "tone", "avoid", "notes",
 )
+# v1.6：主线优先级与「事实纠偏」（防归因错误）为可选字段，空模板里留空。
+COACH_PROFILE_OPTIONAL_FIELDS = ("main_lines", "facts")
 COACH_PROFILE_TEMPLATE = {
-    "schema_version": 1,
+    "schema_version": 2,
     "role_context": "",
     "focus_areas": [],
     "priorities": [],
     "tone": "",
     "avoid": [],
     "notes": "",
+    "main_lines": [],
+    "facts": [],
 }
 
 
@@ -1108,8 +1112,13 @@ def coach_profile_template_json() -> str:
 
 DAILY_PLACEHOLDER_MARK = "【待撰写】"
 DAILY_PLACEHOLDER_BODY = (
-    "【待撰写】请按“个人认知教练”写法（先判断→与你的关系→最多一个小动作；"
-    "先读 profile/coach-profile.json）撰写本段，≤400字；材料见下方“今日材料”。"
+    "【待撰写】v1.6 三层日报：先跑 notes-run 拿到逐篇笔记，再读 profile/coach-profile.json，"
+    "把本段换成≤400字的结论；下面两层同样要写满。"
+)
+DAILY_PLACEHOLDER_LAYERS = (
+    "## 今日收获\n\n【待撰写】8–15 条，每条：具体知识/判断/新信息＋「对你有什么用」一句＋末尾〔来源编号〕，合计≤1000字。\n\n"
+    "## 分类档案\n\n" + "".join(f"### {c}\n\n【待撰写】\n\n" for c in ("课题", "点子", "新信息", "真知灼见", "时政热点", "技术突破"))
+    + "### 读过但不留\n\n【待撰写】每条一句不留理由＋〔来源编号〕。"
 )
 
 # 新格式正文禁用语句：命中即不合格（exit 2）。violations 只给规则名/提示/字符序号，
@@ -1124,104 +1133,130 @@ FORBIDDEN_BODY_RULES = (
     ("skippable", re.compile(r"可(?:以)?略过|无需处理|可(?:以)?跳过"),
      "正文不写「可略过/无需处理」式交代；没价值的内容直接不提。"),
     ("placeholder", re.compile(re.escape(DAILY_PLACEHOLDER_MARK)),
-     "正文仍是无人值守占位草稿：须由 Agent 先读本地画像，按「个人认知教练」写法撰写并通过校验后才能交付。"),
+     "正文仍是无人值守占位草稿：须先 notes-run 拿到逐篇笔记、读本地画像，按 v1.6 三层写法撰写并过全部门控后才能交付。"),
 )
 
 
-# ---- v1.1.0：「个人认知教练」硬性验收（--strict / finish-daily 默认开启） ----
-# 把 12-03 被验收的写法冻结成可机检的规则：任何 Agent 写出的正文都要过同一道门。
-# 只给规则名/提示/字符序号，绝不回显原文。旧格式（无「## 今日摘要」）一律判不合格。
-STRICT_MIN_BODY = 150
-ACTION_MARK_RE = re.compile(r"小动作|值得想的问题")
-LEAD_TAKEAWAY_RE = re.compile(r"带走|判断|想明白|最值得|最要紧|一句话")
-STRICT_BODY_RULES = (
-    ("bullet_digest", re.compile(r"(?m)^\s*(?:[-*•·]\s|\d+\s*[.、)）]|[①②③④⑤⑥⑦⑧⑨⑩]|\[\d{8}-\d{3}\])"),
-     "正文不能是条目清单/新闻流水账：写成连贯的人话段落。"),
-    ("heading_in_body", re.compile(r"(?m)^\s*#"),
-     "正文里不能再出现小标题；正文是一段（或几段）连贯的话。"),
-    ("url_in_body", re.compile(r"https?://|www\.", re.IGNORECASE),
-     "正文不放链接。"),
-    ("path_in_body", re.compile(r"[A-Za-z]:\\|(?:^|[\s(（])/(?:home|Users|daily|memory|archive)/"),
-     "正文不放本地路径。"),
-    ("digest_phrase", re.compile(r"今日要闻|今日速览|新闻摘要|要闻速递|本期|盘点|一句话要点|要点如下|以下是|今天读了|今天转了|今天收藏了"),
-     "这是新闻摘要/流水账口吻：破万卷是个人认知教练，正文写判断与长进，不复述读了什么。"),
+# ---- v1.6.0：三层日报硬性验收（--strict / finish-daily 默认开启） ----
+# 今日摘要（≤400字结论）/ 今日收获（8–15 条＋对你有什么用＋来源）/ 分类档案（六类＋读过但不留）。
+# 第6轮「个人认知教练」规则（小动作、今天最值得带走的、正文禁清单、三行材料）已删除；
+# 「小动作」「今天最值得带走」反而成了禁用写法。只给规则名/提示/字符序号，绝不回显原文。
+STRICT_SUMMARY_RULES = (
+    ("url_in_body", re.compile(r"https?://|www\.", re.IGNORECASE), "正文（摘要/收获）不放链接。"),
+    ("path_in_body", re.compile(r"[A-Za-z]:\\|(?:^|[\s(（])/(?:home|Users|daily|memory|archive)/"), "正文不放本地路径。"),
+    ("digest_phrase", re.compile(r"今日要闻|今日速览|新闻摘要|要闻速递|本期|盘点|要点如下|以下是|今天读了|今天转了|今天收藏了"),
+     "今日摘要写结论，不写「今天读了/以下是」式流水账口吻。"),
 )
 
 
-def strict_body_violations(body: str, fmt: str, rest: str) -> list[dict]:
-    """v1.1.0 硬性验收：个人认知教练标准（先判断→落到他自己的决定→连到长期成长→一个小动作）。"""
-    if fmt != "new":
-        return [{"rule": "legacy_format", "position": 0,
-                 "hint": "必须用新格式：# 破万卷日报 <日期> → ## 今日摘要 → 正文 → --- → 今日材料等非正文。"}]
+def daily_v16():
+    if "mod" not in _DAILY_V16:
+        _DAILY_V16["mod"] = load_sibling("daily_v16")
+    return _DAILY_V16["mod"]
+
+
+_DAILY_V16: dict = {}
+
+
+def strict_body_violations(body: str, fmt: str, rest: str, profile: dict | None = None) -> list[dict]:
+    """v1.6.0 硬性验收：三层结构＋字数/条数＋禁用写法＋反例回归（含画像驱动的归因校验）。"""
+    dv = daily_v16()
     out: list[dict] = []
-    compact = re.sub(r"\s+", "", body)
-    if 0 < len(compact) < STRICT_MIN_BODY:
-        out.append({"rule": "too_short", "position": 0,
-                    "hint": f"正文少于 {STRICT_MIN_BODY} 字：一两句话撑不起「判断→与你的关系→长期成长→小动作」，请写满 250–400 字。"})
-    for rule, pattern, hint in STRICT_BODY_RULES:
-        match = pattern.search(body)
+    if fmt != "new":
+        out.append({"rule": "legacy_format", "position": 0,
+                    "hint": "必须用 v1.6 三层格式：# 破万卷日报 <日期> → ## 今日摘要 → ## 今日收获 → ## 分类档案 → --- → 今日材料。"})
+        out.extend(dv.counter_violations(body, profile))
+        return out
+    out.extend(dv.structure_violations(body))
+    layers = dv.parse_layers(body)
+    front = layers.get(dv.LAYER_SUMMARY, "") + "\n" + layers.get(dv.LAYER_GAINS, "")
+    for rule, pattern, hint in STRICT_SUMMARY_RULES:
+        target = layers.get(dv.LAYER_SUMMARY, "") if rule == "digest_phrase" else front
+        match = pattern.search(target)
         if match:
             out.append({"rule": rule, "hint": hint, "position": match.start()})
-    lead = compact[:90]
-    if compact and not LEAD_TAKEAWAY_RE.search(lead):
-        out.append({"rule": "lead_takeaway", "position": 0,
-                    "hint": "开头 90 字内要先亮出今天最值得带走的判断（优先用他自己转给自己的那句话）。"})
-    if body.count("你") < 3:
-        out.append({"rule": "user_anchor", "position": 0,
-                    "hint": "正文要落到「你」身上：这个判断怎样落进你今天的决定、和你的长期成长有什么关系（至少 3 处「你」）。"})
-    actions = ACTION_MARK_RE.findall(body)
-    if not actions:
-        out.append({"rule": "missing_action", "position": 0,
-                    "hint": "结尾要有且只有一个具体小动作，写成「小动作：……」（或「值得想的问题：……」）。"})
-    elif len(actions) > 1:
-        out.append({"rule": "too_many_actions", "position": body.find(actions[1]),
-                    "hint": "只留一个小动作（或一个值得想的问题），多了就成了待办清单。"})
+    out.extend(dv.counter_violations(body, profile))
     if not re.search(r"(?m)^\s*(?:\*\*|#+\s*)?今日材料", rest):
         out.append({"rule": "missing_materials", "position": 0,
-                    "hint": "分隔线 --- 之后必须有「今日材料」小节（三行即可：计数 / 未读与原因 / 明细位置）。"})
+                    "hint": "分隔线 --- 之后必须有脚本生成的「今日材料」小节。"})
     return out
+
+
+def daily_gate_violations(root: Path, day: date, body: str) -> tuple[list[dict], dict]:
+    """覆盖率门控＋阶段一笔记门控（需要数据目录里的抽取）。"""
+    dv = daily_v16()
+    extracts = load_day_extracts(root, day)
+    report = dv.coverage_report(body, extracts, READ_OK_PREFIXES, pending_image_files)
+    notes = dv.notes_status(root, day, extracts, READ_OK_PREFIXES, pending_image_files)
+    violations = dv.coverage_violations(report) + dv.notes_violations(notes)
+    return violations, {"coverage": report, "notes": notes}
+
+
+def judge_file(root: Path, day: date) -> Path:
+    return root / "state" / f"judge-{day.isoformat()}.json"
+
+
+def judge_gate_violations(root: Path, day: date, body: str) -> list[dict]:
+    """独立评审门控：必须有对当前正文（sha256 一致）的评审记录且判定通过。"""
+    dv = daily_v16()
+    path = judge_file(root, day)
+    if not path.is_file():
+        return [{"rule": "judge_missing", "position": 0,
+                 "hint": "还没有独立评审：跑 judge-run（或 judge-prompt → 另一个模型评审 → judge-record），通过后再 finish-daily。"}]
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [{"rule": "judge_missing", "position": 0, "hint": "评审记录损坏：重跑 judge-run。"}]
+    if record.get("body_sha") != dv.body_sha(body):
+        return [{"rule": "judge_stale", "position": 0,
+                 "hint": "评审针对的是改写前的正文：正文改过就要重跑 judge-run。"}]
+    if not record.get("pass"):
+        issues = record.get("issues") or []
+        return [{"rule": "judge_failed", "position": 0,
+                 "hint": "独立评审不通过，按问题清单改写后重跑 judge-run：" + "；".join(issues[:12]),
+                 "issues": issues}]
+    return []
 
 
 def writing_brief(root: Path | None = None, kind: str = "daily") -> dict:
     """写法规则要点＋本地画像文件路径。不读取、不包含任何画像内容。"""
     profile_path = str(root / COACH_PROFILE_RELATIVE) if root else COACH_PROFILE_RELATIVE.as_posix()
     brief = {
-        "positioning": "个人认知教练，不是新闻摘要：产出是判断与长进，不是内容复述。",
+        "positioning": "v1.6 三层日报：今日摘要（结论）→ 今日收获（最好的 8–15 条）→ 分类档案（尽量全，读过的每条都有交代）。",
         "profile_file": profile_path,
-        "profile_policy": ("撰写前先读该本地画像文件；缺失或空白时按通用定位写并提示用户补全；"
+        "profile_policy": ("撰写前先读该本地画像文件（主线优先级 main_lines、事实纠偏 facts）；缺失或空白时按通用定位写并提示用户补全；"
                            "画像内容绝不进入本 JSON、对话复述或公开仓库。"),
         "forbidden": [
-            "正文出现文章/视频标题（书名号）",
-            "共N条/篇/个、今日共、新记录式计数",
-            "建议精读/建议只精读/二选一式筛选指令",
-            "可略过/无需处理",
+            "「小动作」（全面禁用）",
+            "固定开头「今天最值得带走的……」",
+            "揣测他的情绪或动机、与画像 facts 相反的归因",
+            "逻辑断层/强行拔高（一件小事推出底气、人生）",
+            "把认知重构写成损失框架（「哪个都不亏」→ 应为「选哪个都会赚」）",
+            "刻意造作的练习（故意不买本来要买的东西）",
+            "引用没读到的条目、编造内容",
             "【待撰写】占位未定稿",
-            "大段复制粘贴原文引用",
         ],
-        "non_body": ("分隔线之后的非正文只有「今日材料」三行：今日计数；未读条目 ID 与原因；"
-                     "明细位置（memory/extracts/<日期>/）。不列逐条标题、一句话要点、亲读建议、"
-                     "来源 URL 与路径清单——这些已在抽取与存档里，重复输出只是浪费 token。"),
+        "non_body": "分隔线之后的「今日材料」由脚本按抽取状态生成并在 finish-daily 时重算，不要手改。",
         "standard_file": str(SKILL_DIR / "references" / "coach-writing-standard.md"),
         "gold_examples": [str(p) for p in sorted((SKILL_DIR / "references" / "gold").glob("gold-*.md"))],
         "finish_command": ("python scripts/powanjuan.py finish-daily --root <数据目录> --date <YYYY-MM-DD> "
-                           "[--agent-seconds N]：硬性验收（--strict）通过才弹结果窗；不通过按 violations 改写后重跑。"),
+                           "[--agent-seconds N]：结构/反例/覆盖率/笔记/独立评审五道门全过才弹结果窗。"),
     }
     if kind == "week":
         brief["rules"] = [
             "约1000字（目标900–1100），写这一周认知上的变化：修正或加深了哪个常见认知",
-            "讲清与用户自己的关系：工作、做 Agent 产品与工具、投资、生活状态",
+            "讲清与用户主线的关系：身心健康、亲密关系、解决难题（工作）、投资",
             "给一两个值得持续追的问题，不提前替用户回答",
             "一篇亲读推荐：说明为什么对用户此刻重要，不是内容摘要；没有合格者宁缺毋滥",
             "不堆标题、不堆数字；写人话，有真知灼见",
         ]
     else:
         brief["rules"] = [
-            "①先给一两句今天最值得带走的判断",
-            "②再讲这个判断与用户自己的关系：对工作、做 Agent 产品与工具、投资、生活状态意味着什么，修正或加深了哪个常见认知",
-            "③最多一个马上能做的小动作或值得想的问题",
-            "④不列文章标题、不堆数字（只可保留一个支撑结论的关键数字），没价值的内容直接不提",
-            "⑤用户转给自己的随笔、情绪图也是信号，反映最近在想什么，可以点到、不说教",
-            "⑥写人话，有真知灼见；正文≤400字（含标点）",
+            "①今日摘要≤400字，只写结论、不标来源；材料碰到他的主线时说清对他意味着什么；确实重要才写一句「行动：……」",
+            "②今日收获 8–15 条、合计≤1000字：每条＝具体知识/判断/新信息＋一句「对你有什么用」＋末尾〔来源编号〕",
+            "③分类档案不限长度：课题/点子/新信息/真知灼见/时政热点/技术突破六类，每条带〔编号〕；读过但不留的放「### 读过但不留」，每条一句理由",
+            "④每条读到全文的条目都要在②或③出现（覆盖率 100%）；没读到的不引用、不编造",
+            "⑤只写材料里有的事实和他自己说过的话；不揣测情绪动机；归因以画像 facts 为准",
         ]
     return brief
 
@@ -1273,41 +1308,60 @@ def command_validate_daily(args: argparse.Namespace) -> int:
     path = Path(args.file).expanduser().resolve()
     text = path.read_text(encoding="utf-8-sig")
     body, fmt = split_daily_body(text)
-    count = len(re.sub(r"\s+", "", body))
+    dv = daily_v16()
+    located = daily_file_root_day(path)
+    v16 = fmt == "new" and dv.is_v16_body(body)
+    # v1.6：字数上限只管第一层「今日摘要」；收获/档案另有规则。
+    summary = dv.parse_layers(body)[dv.LAYER_SUMMARY] if fmt == "new" else body
+    count = len(re.sub(r"\s+", "", summary))
     too_long = count > args.limit
     empty = fmt == "new" and count == 0
     violations: list[dict] = []
     if fmt == "new":
-        # 第6轮：新格式正文查禁用语句；只报规则名/提示/字符序号，不回显匹配原文。
+        # 摘要与收获查禁用语句（分类档案允许出现标题等档案信息）；只报规则名/提示/字符序号。
+        layers = dv.parse_layers(body)
+        front = layers[dv.LAYER_SUMMARY] + "\n" + layers.get(dv.LAYER_GAINS, "")
         for rule, pattern, hint in FORBIDDEN_BODY_RULES:
-            match = pattern.search(body)
+            target = body if rule == "placeholder" else (layers[dv.LAYER_SUMMARY] if rule == "title_marks" else front)
+            match = pattern.search(target)
             if match:
                 violations.append({"rule": rule, "hint": hint, "position": match.start()})
     strict = bool(getattr(args, "strict", False))
+    extra: dict = {}
     if strict:
-        violations.extend(strict_body_violations(body, fmt, daily_rest(text)))
-        located = daily_file_root_day(path)
-        if located:  # v1.4.0：多模态硬门槛——下载到的图都要有看图记录
+        profile_file = getattr(args, "profile", None)
+        if profile_file:
+            try:
+                profile = json.loads(Path(profile_file).read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                profile = {}
+        else:
+            profile = dv.load_profile(located[0]) if located else {}
+        violations.extend(strict_body_violations(body, fmt, daily_rest(text), profile))
+        if located:  # v1.4.0 看图门槛；v1.6 覆盖率＋逐篇笔记门控
             violations.extend(image_view_violations(*located))
+            gate, extra = daily_gate_violations(located[0], located[1], body)
+            violations.extend(gate)
     ok = not (too_long or empty or violations)
     result = {
         "ok": ok,
         "file": str(path),
         "format": fmt,
+        "v16_layers": v16,
         "count_non_whitespace": count,
         "limit": args.limit,
         "remaining": args.limit - count,
         "violations": violations,
         "strict": strict,
-        "rule": ("新格式：「## 今日摘要」与之后第一条 --- 之间的正文非空白字符（含标点、不含标题）≤limit，"
-                 "正文不可空白，且不得命中禁用语句（书名号标题/计数/建议精读类/可略过类/占位草稿）；"
-                 "violations 只给规则名、提示与正文内字符序号（0起），不回显原文。"
-                 "统计/降级/来源/路径/今日材料等非正文不计字数、不查禁用语句。"
-                 "旧格式（无「## 今日摘要」）兼容旧规则：第一个独立 --- 前全部非空白字符（含标题），不查禁用语句。"),
+        "rule": ("v1.6：「## 今日摘要」层非空白字符（含标点、不含标题）≤limit；今日收获 8–15 条合计≤1000字、每条有"
+                 "「对你」与末尾〔来源〕；分类档案六类＋读过但不留；--strict 另查禁用写法、反例回归、归因（画像 facts）、"
+                 "覆盖率与逐篇笔记。violations 只给规则名、提示与字符序号，不回显原文。"),
     }
+    if extra:
+        result["coverage"] = extra.get("coverage")
+        result["notes"] = {k: v for k, v in (extra.get("notes") or {}).items() if k != "dir"}
     if empty:
-        result["error"] = ("「## 今日摘要」正文为空：请按「个人认知教练」写法给出判断与长进（≤400字），"
-                           "非正文信息放分隔线之后。")
+        result["error"] = "「## 今日摘要」为空：写≤400字结论；下面接今日收获与分类档案。"
     emit(result)
     return 0 if ok else 2
 
@@ -2046,11 +2100,11 @@ def auto_daily_draft(root: Path, day: date, extracts: list[dict], stats: dict,
     今日计数、未读条目与原因、明细位置。逐条标题、一句话要点、亲读建议、来源 URL、
     路径清单一律不写——同样的信息已在 memory/extracts/ 与 archive/ 里，重复输出只是浪费。
     Agent 须先读 profile/coach-profile.json 与 memory/extracts/ 下全部抽取，按
-    「个人认知教练」写法（先判断→与你的关系→最多一个小动作）撰写正文后交付。
+    v1.6 三层写法（今日摘要／今日收获／分类档案）撰写、过全部门控后交付。
     """
 
     return (
-        f"# 破万卷日报 {day.isoformat()}\n\n## 今日摘要\n\n{DAILY_PLACEHOLDER_BODY}\n\n---\n\n"
+        f"# 破万卷日报 {day.isoformat()}\n\n## 今日摘要\n\n{DAILY_PLACEHOLDER_BODY}\n\n{DAILY_PLACEHOLDER_LAYERS}\n\n---\n\n"
         + materials_section(day, extracts, draft=True)
     )
 
@@ -2391,7 +2445,7 @@ def command_run_daily(args: argparse.Namespace) -> int:
     body_status = daily_body_status(root, day)
     if body_status == "placeholder":
         logger.log("日摘正文为占位草稿（draft_is_placeholder=true）：须由 Agent 先读 profile/coach-profile.json，"
-                   "按「个人认知教练」写法撰写正文并通过 validate-daily 后交付。")
+                   "先 notes-run 逐篇笔记，再按 v1.6 三层写法撰写，通过 validate-daily --strict 与 judge-run 后交付。")
 
     # ⑦ notes：只在缺失时写（不覆盖历史记录）
     notes_file = root / "notes" / f"{day.isoformat()}.md"
@@ -2956,8 +3010,14 @@ def command_finish_daily(args: argparse.Namespace) -> int:
         return _reject({"ok": False, "stage": "validate", "version": VERSION, "daily": str(daily_file),
                         "violations": validation.get("violations", []),
                         "count_non_whitespace": validation.get("count_non_whitespace"),
-                        "next": "按 violations 的提示改写正文（对照 references/gold/），再重跑 finish-daily；通过前不得交付。"},
+                        "next": "按 violations 的提示改写正文（对照 references/gold/ 与 coach-writing-standard.md），再重跑 finish-daily；通过前不得交付。"},
                        violations=validation.get("violations", []))
+    judge_violations = judge_gate_violations(root, day, split_daily_body(daily_file.read_text(encoding="utf-8-sig"))[0])
+    if judge_violations:
+        return _reject({"ok": False, "stage": "judge", "version": VERSION, "daily": str(daily_file),
+                        "violations": judge_violations,
+                        "next": "先过独立评审：judge-run（与撰写不同的模型），按 issues 改写后重跑，通过后再 finish-daily。"},
+                       violations=judge_violations)
     _, summary = call_captured(command_daily_summary, root=str(root), date=day.isoformat(),
                                agent_seconds=args.agent_seconds, archive_dir=args.archive_dir)
     popup = {"method": "none", "shown": False, "message": result_message(summary)} if args.no_popup \
@@ -2965,8 +3025,292 @@ def command_finish_daily(args: argparse.Namespace) -> int:
     emit({"ok": True, "version": VERSION, "date": day.isoformat(), "daily": str(daily_file),
           "count_non_whitespace": validation.get("count_non_whitespace"),
           "summary_path": summary["summary_path"], "popup": popup,
-          "deliver": "对话里只贴「## 今日摘要」正文（原样）＋日报路径；popup.method=stdout 时把 popup.message 一并贴出。"})
+          "deliver": "对话里贴「## 今日摘要」与「## 今日收获」原文＋日报路径（分类档案只在文件里）；popup.method=stdout 时把 popup.message 一并贴出。"})
     return 0
+
+
+# ---- v1.6.0：两阶段流水线（逐篇笔记 → 三层撰写）＋独立评审 ----
+
+# 派活脚本路径只放本机 config.json 的 v16.dispatch（或环境变量 PWJ_DOUBAO_DISPATCH），仓库里不写任何本机路径。
+DOUBAO_DISPATCH_DEFAULT = ""
+JUDGE_DEFAULTS = {"dispatch": DOUBAO_DISPATCH_DEFAULT, "model": "", "writer_model": "", "effort": "max",
+                  "timeout_sec": 1800, "notes_workers": 5}
+
+
+def v16_settings(root: Path) -> dict:
+    config = load_config(root)
+    merged = dict(JUDGE_DEFAULTS)
+    merged.update({k: v for k, v in (config.get("v16") or {}).items() if v not in (None, "")})
+    return merged
+
+
+def doubao_dispatch(settings: dict, project: str, task: str, prompt: str, model: str | None = None,
+                    runner=None) -> dict:
+    """调用本机豆包工作 CLI 派活脚本；返回 {ok, workdir, result_md, text, raw}。
+    遥测报错时 ok 可能为 false 但活已干完：以 workdir/result.md 实际产出为准。"""
+    script = str(settings.get("dispatch") or os.environ.get("PWJ_DOUBAO_DISPATCH") or DOUBAO_DISPATCH_DEFAULT)
+    if not script and runner is None:
+        return {"ok": False, "workdir": None, "result_md": None, "text": "", "exit_code": None,
+                "error": "没配置豆包派活脚本：在 <数据目录>\\config.json 的 v16.dispatch 写本机 _doubao-dispatch.ps1 路径。"}
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+           "-Project", project, "-Task", task, "-TimeoutSec", str(int(settings.get("timeout_sec") or 1800)),
+           "-Prompt", prompt]
+    if model:
+        cmd += ["-Model", model]
+        if settings.get("effort"):
+            cmd += ["-Effort", str(settings["effort"])]
+    if settings.get("dispatch_root"):
+        cmd += ["-Root", str(settings["dispatch_root"])]
+    if runner is not None:
+        return runner(cmd)
+    completed = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=int(settings.get("timeout_sec") or 1800) + 300)
+    info: dict = {}
+    for line in reversed((completed.stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                info = json.loads(line)
+                break
+            except ValueError:
+                continue
+    text = ""
+    result_md = info.get("result_md")
+    if result_md and Path(result_md).is_file():
+        text = Path(result_md).read_text(encoding="utf-8-sig", errors="replace")
+    return {"ok": bool(info.get("ok")), "workdir": info.get("workdir"), "result_md": result_md,
+            "text": text or str(info.get("text") or ""), "exit_code": completed.returncode}
+
+
+def command_notes_plan(args: argparse.Namespace) -> int:
+    dv = daily_v16()
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    settings = v16_settings(root)
+    workers = int(args.workers or settings.get("notes_workers") or 5)
+    extracts = load_day_extracts(root, day)
+    batches = dv.plan_note_batches(extracts, workers, READ_OK_PREFIXES, pending_image_files)
+    folder = root / "state" / f"notes-{day.isoformat()}"
+    folder.mkdir(parents=True, exist_ok=True)
+    tasks = []
+    for index, batch in enumerate(batches, 1):
+        files = "\n".join(f"- {extract_path(root, day, e['id'])}" for e in batch)
+        text = dv.NOTE_TASK_TEMPLATE.format(batch=index, batches=len(batches), files=files,
+                                            example=batch[0]["id"], reader=dv.reader_lines(dv.load_profile(root)))
+        task_file = folder / f"batch-{index:02d}.md"
+        task_file.write_text(text, encoding="utf-8")
+        tasks.append({"batch": index, "task_file": str(task_file), "ids": [e["id"] for e in batch]})
+    plan = {"date": day.isoformat(), "batches": tasks, "notes_dir": str(dv.notes_dir(root, day))}
+    (folder / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    emit({"ok": True, **plan,
+          "next": ("每个 batch 派一个豆包工作 CLI 并行读全文（notes-run 会自动派），每个会话把笔记写到自己工作目录的 notes/ 下；"
+                   "然后 notes-collect --from <各工作目录> 收进 memory/notes/<日期>/。")})
+    return 0
+
+
+def collect_notes(root: Path, day: date, sources: list[Path]) -> dict:
+    dv = daily_v16()
+    target = dv.notes_dir(root, day)
+    target.mkdir(parents=True, exist_ok=True)
+    collected, rejected = [], {}
+    valid_ids = {e["id"] for e in load_day_extracts(root, day)}
+    for source in sources:
+        folder = source / "notes" if (source / "notes").is_dir() else source
+        for path in sorted(folder.glob("*.json")):
+            try:
+                note = json.loads(path.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                rejected[path.name] = ["JSON 解析失败"]
+                continue
+            item_id = str(note.get("id") or path.stem) if isinstance(note, dict) else path.stem
+            if item_id not in valid_ids:
+                rejected[path.name] = ["条目 ID 不属于今天"]
+                continue
+            problems = dv.validate_note(note, dv.short_id(item_id))
+            if problems:
+                rejected[path.name] = problems
+                continue
+            (target / f"{item_id}.json").write_text(json.dumps(note, ensure_ascii=False, indent=2), encoding="utf-8")
+            collected.append(item_id)
+    status = dv.notes_status(root, day, load_day_extracts(root, day), READ_OK_PREFIXES, pending_image_files)
+    digest = root / "state" / f"notes-digest-{day.isoformat()}.md"
+    digest.write_text(dv.notes_digest(root, day), encoding="utf-8")
+    return {"collected": sorted(set(collected)), "rejected": rejected, "status": status, "digest": str(digest)}
+
+
+def command_notes_collect(args: argparse.Namespace) -> int:
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    result = collect_notes(root, day, [Path(p) for p in args.sources])
+    emit({"ok": result["status"]["ok"], **result})
+    return 0 if result["status"]["ok"] else 2
+
+
+def command_notes_check(args: argparse.Namespace) -> int:
+    dv = daily_v16()
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    status = dv.notes_status(root, day, load_day_extracts(root, day), READ_OK_PREFIXES, pending_image_files)
+    emit({"ok": status["ok"], **status})
+    return 0 if status["ok"] else 2
+
+
+def command_notes_run(args: argparse.Namespace, runner=None) -> int:
+    """notes-plan → 每批一个豆包工作 CLI 并行读全文 → notes-collect。缺的条目再补派一轮。"""
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    settings = v16_settings(root)
+    code, plan = call_captured(command_notes_plan, root=str(root), date=day.isoformat(), workers=args.workers)
+    batches = plan.get("batches") or []
+    if args.only_missing:
+        dv = daily_v16()
+        missing = set(dv.notes_status(root, day, load_day_extracts(root, day), READ_OK_PREFIXES, pending_image_files)["missing"])
+        batches = [b for b in batches if any(dv.short_id(i) in missing for i in b["ids"])]
+    model = args.model or settings.get("notes_model") or None
+
+    def one(batch: dict) -> dict:
+        prompt = f"请完整阅读任务书 {batch['task_file']} 并严格照做：逐条读全文，把每条笔记写成 JSON 放到当前目录 notes/ 下。"
+        return doubao_dispatch(settings, f"破万卷笔记{day.strftime('%m%d')}", f"batch{batch['batch']:02d}",
+                               prompt, model=model, runner=runner)
+
+    with ThreadPoolExecutor(max_workers=max(1, len(batches))) as pool:
+        results = list(pool.map(one, batches))
+    sources = [Path(r["workdir"]) for r in results if r.get("workdir")]
+    collected = collect_notes(root, day, sources)
+    emit({"ok": collected["status"]["ok"], "dispatched": len(batches),
+          "runs": [{k: r.get(k) for k in ("ok", "workdir", "exit_code")} for r in results], **collected})
+    return 0 if collected["status"]["ok"] else 2
+
+
+def _daily_body(root: Path, day: date) -> str:
+    path = root / "daily" / f"{day.isoformat()}.md"
+    body, _fmt = split_daily_body(path.read_text(encoding="utf-8-sig"))
+    return body
+
+
+def write_judge_prompt(root: Path, day: date, body: str | None = None) -> tuple[Path, list[dict], str]:
+    dv = daily_v16()
+    body = _daily_body(root, day) if body is None else body
+    cited = set(dv.refs_in(dv.parse_layers(body).get(dv.LAYER_GAINS, "")))
+    notes_lines = []
+    for path in sorted(dv.notes_dir(root, day).glob("*.json")):
+        try:
+            note = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        sid = dv.short_id(note.get("id") or path.stem)
+        if sid in cited:
+            notes_lines.append(f"〔{sid}〕{note.get('title') or ''}：{note.get('gist')}｜要点：" + "；".join(note.get("points") or []))
+    prompt, sentences = dv.build_judge_prompt(body, dv.load_profile(root), "\n".join(notes_lines))
+    path = root / "state" / f"judge-{day.isoformat()}-prompt.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(prompt, encoding="utf-8")
+    return path, sentences, dv.body_sha(body)
+
+
+def command_judge_prompt(args: argparse.Namespace) -> int:
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    path, sentences, sha = write_judge_prompt(root, day)
+    emit({"ok": True, "prompt_file": str(path), "sentences": len(sentences), "body_sha": sha,
+          "next": "让与作者不同的模型（judge-run 默认派豆包 CLI 的评审模型）按该文件评审，结果用 judge-record 记录。"})
+    return 0
+
+
+def record_judge(root: Path, day: date, verdict_text: str, judge_model: str, writer_model: str,
+                 body: str | None = None) -> dict:
+    dv = daily_v16()
+    body = _daily_body(root, day) if body is None else body
+    sentences = dv.judge_sentences(body)
+    verdict = dv.extract_json(verdict_text)
+    evaluation = dv.evaluate_verdict(verdict, sentences)
+    independent = bool(judge_model) and judge_model.strip().lower() != (writer_model or "").strip().lower()
+    if not independent:
+        evaluation["pass"] = False
+        evaluation["issues"] = ["评审模型必须与撰写模型不同（独立评审，不是自评）：" +
+                                f"judge={judge_model or '未填'} writer={writer_model or '未填'}"] + evaluation.get("issues", [])
+    history_path = root / "state" / f"judge-{day.isoformat()}-history.jsonl"
+    record = {"date": day.isoformat(), "time": datetime.now().isoformat(timespec="seconds"),
+              "body_sha": dv.body_sha(body), "judge_model": judge_model, "writer_model": writer_model,
+              "independent": independent, "pass": evaluation["pass"], "issues": evaluation["issues"],
+              "scores": evaluation.get("scores"), "flagged": evaluation.get("flagged"),
+              "skipped": evaluation.get("skipped"), "stated_verdict": evaluation.get("stated_verdict"),
+              "sentences": sentences, "verdict": verdict, "version": VERSION}
+    path = judge_file(root, day)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    with history_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({k: record[k] for k in ("time", "body_sha", "judge_model", "pass", "issues", "scores")},
+                                ensure_ascii=False) + "\n")
+    record["judge_file"] = str(path)
+    return record
+
+
+def _judge_result(record: dict) -> dict:
+    return {"ok": record["pass"], "pass": record["pass"], "judge_file": record.get("judge_file"),
+            "judge_model": record["judge_model"], "writer_model": record["writer_model"],
+            "scores": record.get("scores"), "issues": record["issues"],
+            "comment": (record.get("verdict") or {}).get("comment") if isinstance(record.get("verdict"), dict) else None,
+            "next": ("评审通过：跑 finish-daily。" if record["pass"] else
+                     "评审不通过：按 issues 逐条改写正文（三层都要保持合格），再 validate-daily --strict 和 judge-run，直到通过；最多 3 轮。")}
+
+
+def command_judge_record(args: argparse.Namespace) -> int:
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    settings = v16_settings(root)
+    text = Path(args.verdict_file).read_text(encoding="utf-8-sig")
+    record = record_judge(root, day, text, args.judge_model or settings.get("model") or "",
+                          args.writer_model or settings.get("writer_model") or "")
+    emit(_judge_result(record))
+    return 0 if record["pass"] else 2
+
+
+def command_judge_run(args: argparse.Namespace, runner=None) -> int:
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    settings = v16_settings(root)
+    judge_model = args.model or settings.get("model") or ""
+    writer_model = args.writer_model or settings.get("writer_model") or ""
+    if not judge_model or judge_model.strip().lower() == writer_model.strip().lower():
+        emit({"ok": False, "error": "独立评审要用与撰写不同的模型：用 --model 指定评审模型、--writer-model 写明撰写模型"
+              "（或写进 config.json 的 v16.model / v16.writer_model）。"})
+        return 2
+    prompt_file, sentences, sha = write_judge_prompt(root, day)
+    prompt = (f"你是独立评审。请完整阅读 {prompt_file} ，严格按其中的评分标准逐句评审，"
+              "只输出文件末尾要求的那一个 JSON；不要修改、创建或删除任何文件。")
+    run = doubao_dispatch(settings, f"破万卷评审{day.strftime('%m%d')}", "judge", prompt, model=judge_model, runner=runner)
+    record = record_judge(root, day, run.get("text") or "", judge_model, writer_model)
+    result = _judge_result(record)
+    result["dispatch"] = {k: run.get(k) for k in ("ok", "workdir", "result_md", "exit_code")}
+    emit(result)
+    return 0 if record["pass"] else 2
+
+
+def command_regress(args: argparse.Namespace) -> int:
+    """反例回归：把旧日报（如 v1.5.2 版 12-10 备份）当输入跑全部门控，必须判不合格。
+    只报规则名与提示，不回显原文；用例文件留在本机数据目录，不进仓库。"""
+    dv = daily_v16()
+    root = root_path(args.root) if args.root else None
+    profile = dv.load_profile(root) if root else {}
+    results, all_blocked = [], True
+    for file in args.files:
+        path = Path(file)
+        text = path.read_text(encoding="utf-8-sig")
+        body, fmt = split_daily_body(text)
+        violations = strict_body_violations(body, fmt, daily_rest(text), profile)
+        if root and args.date:
+            day = parse_day(args.date, root)
+            violations += judge_gate_violations(root, day, body) if args.with_judge else []
+        rules = sorted({v["rule"] for v in violations})
+        expected = set(args.expect or [])
+        missing = sorted(expected - set(rules))
+        blocked = bool(violations) and not missing
+        all_blocked &= blocked
+        results.append({"file": str(path), "blocked": blocked, "rules": rules, "missing_expected": missing,
+                        "violations": violations})
+    emit({"ok": all_blocked, "cases": results})
+    return 0 if all_blocked else 2
 
 
 def command_doctor(args: argparse.Namespace) -> int:
@@ -3167,11 +3511,12 @@ def build_parser() -> argparse.ArgumentParser:
     week.add_argument("--root", help="可选数据目录，用于返回对应文件路径和时区")
     week.set_defaults(func=command_week)
 
-    validate = sub.add_parser("validate-daily", help="校验日报正文≤400字＋新格式禁用语句（书名号/计数/建议精读类/可略过类/占位）；旧格式兼容")
+    validate = sub.add_parser("validate-daily", help="校验 v1.6 三层日报（摘要≤400字、收获8–15条≤1000字、分类档案）；--strict 加反例/覆盖率/笔记门控")
     validate.add_argument("--file", required=True)
     validate.add_argument("--limit", type=int, default=DAILY_LIMIT)
     validate.add_argument("--strict", action="store_true",
-                          help="v1.1.0 硬性验收：个人认知教练标准（先判断/落到你/一个小动作/无清单无链接/必须有今日材料）")
+                          help="v1.6 硬性验收：三层结构、禁用写法、反例回归、归因、覆盖率与逐篇笔记")
+    validate.add_argument("--profile", help="画像文件（文件不在 daily/ 下时用于归因校验）")
     validate.set_defaults(func=command_validate_daily)
 
     finish = sub.add_parser("finish-daily", help="v1.3.0 每日收尾：--strict 验收通过→结果摘要→一次系统弹窗（三选项）；--give-up 在 3 轮仍不过时弹失败窗")
@@ -3183,6 +3528,59 @@ def build_parser() -> argparse.ArgumentParser:
     finish.add_argument("--no-popup", action="store_true", help="只验收与写摘要，不弹窗（测试/批处理）")
     finish.add_argument("--give-up", action="store_true", help="已改 3 轮仍不通过：不交付，但弹系统窗告知卡在哪条规则")
     finish.set_defaults(func=command_finish_daily)
+
+    np_ = sub.add_parser("notes-plan", help="v1.6 阶段一：把读到全文的条目分批，写每批的豆包读全文任务书")
+    np_.add_argument("--root", required=True)
+    np_.add_argument("--date")
+    np_.add_argument("--workers", type=int, default=None, help="并行批数（默认 config v16.notes_workers 或 5）")
+    np_.set_defaults(func=command_notes_plan)
+
+    nr = sub.add_parser("notes-run", help="v1.6 阶段一：notes-plan → 并行派豆包工作 CLI 逐篇读全文 → notes-collect")
+    nr.add_argument("--root", required=True)
+    nr.add_argument("--date")
+    nr.add_argument("--workers", type=int, default=None)
+    nr.add_argument("--model", help="笔记用的豆包模型（默认 doubao-defaults.json）")
+    nr.add_argument("--only-missing", action="store_true", help="只补派还缺笔记的批次")
+    nr.set_defaults(func=command_notes_run)
+
+    nc = sub.add_parser("notes-collect", help="v1.6 收集各豆包会话 notes/ 下的逐篇笔记，校验后放进 memory/notes/<日期>/")
+    nc.add_argument("--root", required=True)
+    nc.add_argument("--date")
+    nc.add_argument("--from", dest="sources", nargs="+", required=True, help="豆包会话工作目录（或其 notes 目录）")
+    nc.set_defaults(func=command_notes_collect)
+
+    nk = sub.add_parser("notes-check", help="v1.6 检查每条读到全文的条目是否都有合格笔记")
+    nk.add_argument("--root", required=True)
+    nk.add_argument("--date")
+    nk.set_defaults(func=command_notes_check)
+
+    jp = sub.add_parser("judge-prompt", help="v1.6 生成独立评审提示词（逐句编号＋rubric＋来源笔记），落在 state/")
+    jp.add_argument("--root", required=True)
+    jp.add_argument("--date")
+    jp.set_defaults(func=command_judge_prompt)
+
+    jr = sub.add_parser("judge-record", help="v1.6 记录评审模型的 JSON 结论，本地重算通过与否（不信任自报 verdict）")
+    jr.add_argument("--root", required=True)
+    jr.add_argument("--date")
+    jr.add_argument("--verdict-file", required=True)
+    jr.add_argument("--judge-model")
+    jr.add_argument("--writer-model")
+    jr.set_defaults(func=command_judge_record)
+
+    jn = sub.add_parser("judge-run", help="v1.6 派与撰写不同的豆包模型做独立评审并记录；不通过返回问题清单")
+    jn.add_argument("--root", required=True)
+    jn.add_argument("--date")
+    jn.add_argument("--model", help="评审模型（默认 config v16.model）")
+    jn.add_argument("--writer-model", help="撰写模型（默认 config v16.writer_model）")
+    jn.set_defaults(func=command_judge_run)
+
+    rg = sub.add_parser("regress", help="v1.6 反例回归：旧日报跑全部门控必须判不合格（只报规则名）")
+    rg.add_argument("--files", nargs="+", required=True)
+    rg.add_argument("--root", help="数据目录（读画像 facts 做归因校验）")
+    rg.add_argument("--date")
+    rg.add_argument("--expect", nargs="*", help="必须命中的规则名")
+    rg.add_argument("--with-judge", action="store_true")
+    rg.set_defaults(func=command_regress)
 
     views = sub.add_parser("pending-views", help="v1.4.0 列出当天还没记录看图描述的图片（含总览图路径）")
     views.add_argument("--root", required=True)

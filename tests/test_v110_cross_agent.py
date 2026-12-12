@@ -17,6 +17,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import v16_support  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "po-wan-juan"
 SCRIPT = SKILL / "scripts" / "powanjuan.py"
@@ -54,18 +58,37 @@ class GoldStandardTests(unittest.TestCase):
             code, result = validate(path)
             self.assertEqual(code, 0, f"{path.name}: {rules(result)}")
             self.assertTrue(result["strict"])
-            self.assertGreaterEqual(result["count_non_whitespace"], 200, path.name)
+            self.assertTrue(result["v16_layers"], path.name)
+            self.assertGreaterEqual(result["count_non_whitespace"], 120, path.name)
             self.assertLessEqual(result["count_non_whitespace"], 400, path.name)
 
-    def test_gold_follow_coach_skeleton(self):
+    def test_gold_follow_three_layer_skeleton(self):
+        dv = powanjuan.daily_v16()
         for path in GOLD:
             body, fmt = powanjuan.split_daily_body(path.read_text(encoding="utf-8"))
             self.assertEqual(fmt, "new")
-            compact = re.sub(r"\s+", "", body)
-            self.assertRegex(compact[:90], "带走|判断")
-            self.assertEqual(body.count("小动作"), 1)
-            self.assertTrue(compact.rstrip().endswith("。"))
-            self.assertIn("小动作", body.strip().splitlines()[-1], "小动作放在结尾")
+            layers = dv.parse_layers(body)
+            self.assertEqual([x for x in layers["order"] if x in dv.LAYERS], list(dv.LAYERS))
+            self.assertNotIn("小动作", body)
+            self.assertNotIn("今天最值得带走", body)
+            self.assertLessEqual(len(re.findall(r"行动[：:]", layers[dv.LAYER_SUMMARY])), 1)
+            items = dv.gain_items(layers[dv.LAYER_GAINS])
+            self.assertTrue(8 <= len(items) <= 15)
+            self.assertLessEqual(dv.compact_len(layers[dv.LAYER_GAINS]), 1000)
+
+    def test_gold_gains_cite_companion_notes(self):
+        """金标准的每个来源编号都能在同名虚构笔记里找到（两阶段：先笔记后撰写）。"""
+        dv = powanjuan.daily_v16()
+        for path in GOLD:
+            index = path.stem.split("-")[1]
+            notes_path = next((SKILL / "references" / "gold").glob(f"notes-{index}-*.json"))
+            notes = json.loads(notes_path.read_text(encoding="utf-8"))
+            ids = {dv.short_id(n["id"]) for n in notes}
+            for note in notes:
+                self.assertEqual(dv.validate_note(note), [], f"{notes_path.name}: {note['id']}")
+            body, _ = powanjuan.split_daily_body(path.read_text(encoding="utf-8"))
+            self.assertTrue(set(dv.refs_in(body)) <= ids, path.name)
+            self.assertEqual(set(dv.refs_in(body)), ids, f"{path.name}: 每条笔记都要在收获或档案出现")
 
     def test_gold_lead_quotes_users_own_note(self):
         """金标准开头那句判断来自虚构输入里用户自己写给自己的随笔。"""
@@ -84,12 +107,15 @@ class GoldStandardTests(unittest.TestCase):
             self.assertGreaterEqual(len(messages), 6, raw.name)
 
     def test_counter_examples_fail_strict(self):
-        self.assertGreaterEqual(len(COUNTER), 3)
+        self.assertGreaterEqual(len(COUNTER), 6)
         expected = {
-            "counter-1-digest": {"bullet_digest", "digest_phrase", "missing_action"},
-            "counter-2-placeholder": {"placeholder", "too_short"},
+            "counter-1-digest": {"digest_phrase", "v16_structure"},
+            "counter-2-placeholder": {"placeholder", "banned_small_action"},
             "counter-3-title-stuffed": {"title_marks", "count_phrase", "suggest_read", "skippable"},
-            "counter-4-generic-lecture": {"user_anchor", "missing_action", "lead_takeaway"},
+            "counter-4-generic-lecture": {"v16_structure"},
+            "counter-5-v152-coach-errors": {"v16_structure", "banned_small_action", "banned_fixed_lead",
+                                            "loss_frame", "forced_uplift", "contrived_action", "emotion_guess"},
+            "counter-6-v16-shell-same-errors": {"loss_frame", "forced_uplift", "contrived_action", "emotion_guess"},
         }
         for stem, must in expected.items():
             code, result = validate(COUNTER[stem])
@@ -97,9 +123,9 @@ class GoldStandardTests(unittest.TestCase):
             self.assertTrue(must <= rules(result), f"{stem}: {rules(result)}")
 
     def test_strict_catches_what_legacy_rules_missed(self):
-        code, _ = validate(COUNTER["counter-4-generic-lecture"], strict=False)
+        code, _ = validate(COUNTER["counter-6-v16-shell-same-errors"], strict=False)
         self.assertEqual(code, 0)
-        code, _ = validate(COUNTER["counter-4-generic-lecture"], strict=True)
+        code, _ = validate(COUNTER["counter-6-v16-shell-same-errors"], strict=True)
         self.assertEqual(code, 2)
 
     def test_violations_never_echo_body_text(self):
@@ -113,14 +139,11 @@ class GoldStandardTests(unittest.TestCase):
 
 
 class StrictRuleUnitTests(unittest.TestCase):
-    GOOD = ("今天最值得带走的判断，是你自己写的：先做小再做大。下午你就把一个功能砍掉了，"
-            "只留能验收的主流程。这说明你开始用验收来定范围，而不是用热闹来定范围。往长了看，"
-            "这能让你少走很多弯路，也让团队更信任你给出的承诺。你晚上说累但踏实，这份踏实值得记住，"
-            "它来自确定性，不来自忙碌和热闹。以后再犹豫要不要加功能时，先问一句能不能验收。小动作：明天开工前给主流程写一句验收标准。")
+    GOOD = v16_support.three_layer_body(["001", "002"])
 
     def build(self, body, rest="**今日材料**\n- 虚构"):
         return (f"# 破万卷日报 2026-11-10\n\n## 今日摘要\n\n{body}\n\n---\n\n"
-                f"## 以下为非正文信息（今日材料 / 统计 / 降级 / 来源 / 路径）\n\n{rest}\n")
+                f"## 以下为非正文信息\n\n{rest}\n")
 
     def check(self, body, **kw):
         with tempfile.TemporaryDirectory() as tmp:
@@ -133,13 +156,18 @@ class StrictRuleUnitTests(unittest.TestCase):
         self.assertEqual(code, 0, rules(result))
 
     def test_each_rule_triggers(self):
+        summary = v16_support.SUMMARY
         cases = {
-            "url_in_body": self.GOOD + "见 https://example.com/x",
-            "path_in_body": self.GOOD + "存在 C:\\demo\\x.md",
-            "heading_in_body": "### 小标题\n" + self.GOOD,
-            "bullet_digest": self.GOOD + "\n- 一条清单",
-            "too_many_actions": self.GOOD + "小动作：再写一条。",
-            "digest_phrase": self.GOOD.replace("今天最值得", "今日要闻，今天最值得"),
+            "url_in_body": self.GOOD.replace(summary, summary + "见 https://example.com/x"),
+            "path_in_body": self.GOOD.replace(summary, summary + "存在 C:\\demo\\x.md"),
+            "digest_phrase": self.GOOD.replace(summary, "今日要闻：" + summary),
+            "too_many_actions": self.GOOD.replace(summary, summary + "行动：一。行动：二。"),
+            "summary_has_source": self.GOOD.replace(summary, summary + "〔001〕"),
+            "summary_too_long": self.GOOD.replace(summary, summary * 5),
+            "banned_small_action": self.GOOD.replace(summary, summary + "小动作：写一句。"),
+            "banned_fixed_lead": self.GOOD.replace(summary, "今天最值得带走的是：" + summary),
+            "gains_count": v16_support.three_layer_body(["001"], gains=7),
+            "v16_structure": summary,
         }
         for rule, body in cases.items():
             code, result = self.check(body)
@@ -153,7 +181,7 @@ class StrictRuleUnitTests(unittest.TestCase):
     def test_legacy_format_rejected_in_strict(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "d.md"
-            path.write_text(self.GOOD + "\n\n---\n\n今日材料", encoding="utf-8")
+            path.write_text(v16_support.SUMMARY + "\n\n---\n\n今日材料", encoding="utf-8")
             code, result = validate(path)
         self.assertEqual(code, 2)
         self.assertIn("legacy_format", rules(result))
@@ -163,6 +191,7 @@ class StrictRuleUnitTests(unittest.TestCase):
         self.assertTrue(Path(brief["standard_file"]).is_file())
         self.assertEqual(len(brief["gold_examples"]), 3)
         self.assertIn("finish-daily", brief["finish_command"])
+        self.assertTrue(any("小动作" in f for f in brief["forbidden"]))
 
 
 class FinishDailyTests(unittest.TestCase):
@@ -194,10 +223,8 @@ class FinishDailyTests(unittest.TestCase):
         kwargs.update(extra)
         return call(powanjuan.command_finish_daily, **kwargs)
 
-    def write_body(self, body):
-        text = self.daily.read_text(encoding="utf-8")
-        old, _ = powanjuan.split_daily_body(text)
-        self.daily.write_text(text.replace(old, "\n" + body + "\n"), encoding="utf-8")
+    def write_body(self, body=None):
+        v16_support.make_deliverable(powanjuan, self.root, self.daily, "2026-11-10")
 
     def test_placeholder_draft_blocks_popup(self):
         with mock.patch.object(powanjuan, "show_result_popup") as popup:
@@ -210,7 +237,7 @@ class FinishDailyTests(unittest.TestCase):
         self.assertFalse((self.root / "state" / "summary-2026-11-10.json").exists())
 
     def test_final_body_passes_and_pops_once(self):
-        self.write_body(StrictRuleUnitTests.GOOD)
+        self.write_body()
         fake = {"method": "windows", "shown": True, "message": "x", "title": powanjuan.POPUP_TITLE}
         with mock.patch.object(powanjuan, "show_result_popup", return_value=fake) as popup:
             code, result = self.finish()
@@ -223,7 +250,7 @@ class FinishDailyTests(unittest.TestCase):
         self.assertEqual(summary["messages_new"], 2)
 
     def test_no_popup_flag(self):
-        self.write_body(StrictRuleUnitTests.GOOD)
+        self.write_body()
         with mock.patch.object(powanjuan, "show_result_popup") as popup:
             code, result = self.finish(no_popup=True)
         self.assertEqual(code, 0)
@@ -337,8 +364,9 @@ class AdapterTests(unittest.TestCase):
             self.assertTrue("finish-daily" in text or "generic-agent.md" in text, name)
         for name in ("doubao-work.md", "generic-agent.md"):
             text = (SKILL / "adapters" / name).read_text(encoding="utf-8")
-            for must in ("SKILL.md", "coach-writing-standard.md", "gold", "run-daily", "finish-daily", "小动作"):
+            for must in ("SKILL.md", "coach-writing-standard.md", "gold", "run-daily", "finish-daily", "notes-run", "judge-run", "今日收获"):
                 self.assertIn(must, text, f"{name} 缺 {must}")
+                self.assertNotIn("小动作", text, name)
 
     def test_skill_md_declares_unified_loop(self):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")

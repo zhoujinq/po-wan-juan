@@ -1,0 +1,85 @@
+[
+  {
+    "id": "20261110-001",
+    "read": true,
+    "title": "【虚构】Agent 评测怎么做",
+    "gist": "虚构文章：讲 Agent 评测，认为没有验收标准的演示只是烟花，评测集应来自真实失败用例。",
+    "points": [
+      "评测集从真实失败用例里攒，不挑好看的样例",
+      "先定任务成功率，再谈交互体验；成功率不到七成留不住人",
+      "每改一次提示词都跑回归，防止修一处坏三处"
+    ],
+    "category": "课题",
+    "keep": true,
+    "use_for_you": "给自己的 Agent 工具链建回归集",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261110-002",
+    "read": true,
+    "title": "随笔",
+    "gist": "你对评测文章的一句话转述：没有验收标准的 Demo 都是烟花。",
+    "points": [
+      "没有验收标准的 Demo 都是烟花"
+    ],
+    "category": "真知灼见",
+    "keep": true,
+    "use_for_you": "提醒先定验收标准",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261110-003",
+    "read": true,
+    "title": "【虚构】企业怎么买 AI 工具",
+    "gist": "虚构文章：企业采购 AI 工具的决策链与试点节奏。",
+    "points": [
+      "业务负责人先拍板，IT 后置把关",
+      "试点期通常 4–6 周",
+      "能给出量化回报的方案通过率更高"
+    ],
+    "category": "新信息",
+    "keep": true,
+    "use_for_you": "ToB 跟单先找业务负责人、试点写清每周交付数字",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261110-004",
+    "read": true,
+    "title": "随笔",
+    "gist": "先做小，再做大。别想着一版就惊艳所有人。",
+    "points": [
+      "一版不追求惊艳所有人"
+    ],
+    "category": "点子",
+    "keep": true,
+    "use_for_you": "定范围的原则",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261110-005",
+    "read": true,
+    "title": "随笔",
+    "gist": "评审会上砍掉导出报表，只留一个能验收的主流程。",
+    "points": [
+      "砍掉导出报表",
+      "只留能验收的主流程"
+    ],
+    "category": "点子",
+    "keep": true,
+    "use_for_you": "范围取舍的实例",
+    "not_keep_reason": ""
+  },
+  {
+    "id": "20261110-007",
+    "read": true,
+    "title": "随笔",
+    "gist": "有点累，但今天是近一个月最踏实的一天。",
+    "points": [
+      "累但踏实"
+    ],
+    "category": "读过但不留",
+    "keep": false,
+    "use_for_you": "",
+    "not_keep_reason": "当晚的状态记录，已在收获里用到，不单独归档"
+  }
+]

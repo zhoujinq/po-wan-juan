@@ -22,11 +22,14 @@ REQUIRED_PHRASES = [
     "每日流程",
     "run-daily",
     "finish-daily",
-    "小动作",
+    "今日收获",
+    "notes-run",
+    "judge-run",
     "导出",
     "不上传",
 ]
 RETIRED_PHRASES = [
+    "小动作",
     "关联我的目标与评测集",
     "完整阅读索引",
     "22:01",

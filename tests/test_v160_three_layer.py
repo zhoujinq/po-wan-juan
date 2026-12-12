@@ -327,6 +327,14 @@ class NotesPipelineTests(Fixture):
         digest = Path(result["digest"]).read_text(encoding="utf-8")
         self.assertIn("〔002〕", digest)
 
+    def test_dispatch_stdout_utf8_or_gbk(self):
+        workdir = Path(self.tmp.name) / "豆包 工作目录"
+        workdir.mkdir()
+        line = json.dumps({"ok": True, "workdir": str(workdir)}, ensure_ascii=False)
+        for encoding in ("utf-8", "gbk"):
+            raw = ("日志行\n" + line + "\n").encode(encoding)
+            self.assertEqual(powanjuan.parse_dispatch_stdout(raw)["workdir"], str(workdir), encoding)
+
     def test_dispatch_requires_local_config(self):
         result = powanjuan.doubao_dispatch({"dispatch": ""}, "p", "t", "x")
         self.assertFalse(result["ok"])

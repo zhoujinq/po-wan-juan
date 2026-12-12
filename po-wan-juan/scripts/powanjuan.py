@@ -3044,6 +3044,30 @@ def v16_settings(root: Path) -> dict:
     return merged
 
 
+def parse_dispatch_stdout(raw: bytes) -> dict:
+    """派活脚本最后一行 JSON。Windows PowerShell 5.1 的控制台编码可能是 GBK：先试 UTF-8，
+    路径不存在再试 GBK，取能落到真实目录的那个。"""
+    best: dict = {}
+    for encoding in ("utf-8", "gbk", "mbcs"):
+        try:
+            text = raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+        for line in reversed(text.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    info = json.loads(line)
+                except ValueError:
+                    continue
+                if not best:
+                    best = info
+                if info.get("workdir") and Path(info["workdir"]).is_dir():
+                    return info
+                break
+    return best
+
+
 def doubao_dispatch(settings: dict, project: str, task: str, prompt: str, model: str | None = None,
                     runner=None) -> dict:
     """调用本机豆包工作 CLI 派活脚本；返回 {ok, workdir, result_md, text, raw}。
@@ -3063,17 +3087,8 @@ def doubao_dispatch(settings: dict, project: str, task: str, prompt: str, model:
         cmd += ["-Root", str(settings["dispatch_root"])]
     if runner is not None:
         return runner(cmd)
-    completed = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=int(settings.get("timeout_sec") or 1800) + 300)
-    info: dict = {}
-    for line in reversed((completed.stdout or "").splitlines()):
-        line = line.strip()
-        if line.startswith("{") and line.endswith("}"):
-            try:
-                info = json.loads(line)
-                break
-            except ValueError:
-                continue
+    completed = subprocess.run(cmd, capture_output=True, timeout=int(settings.get("timeout_sec") or 1800) + 300)
+    info = parse_dispatch_stdout(completed.stdout or b"")
     text = ""
     result_md = info.get("result_md")
     if result_md and Path(result_md).is_file():

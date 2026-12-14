@@ -1,6 +1,7 @@
-﻿# 破万卷 v1.5.2 · 每日结果摘要弹窗
+﻿# 破万卷 v1.7.0 · 每日结果摘要弹窗
 # 读 powanjuan.py daily-summary 写出的 state/summary-<date>.json：
-#   标题「破万卷·今日结果」；正文＝耗时/分析范围/新增消息与四类计数/去重跳过/日报路径。
+#   标题「破万卷·今日结果」；v1.7 正文严格分行：第 1 行端到端耗时；第 2 行分析资料总量与分项；其余每项一行。
+#   窗口文本用 CRLF 换行（WinForms TextBox 只认 \r\n，单独 \n 会挤成一行）。
 #   自绘 WinForms 模态窗（ShowDialog），不自动关闭、不设倒计时；进程可由 finish-daily 后台拉起。
 #   三个选项：
 #     1. 查看今日日报（默认）——用默认程序打开日报 md
@@ -80,37 +81,33 @@ function Resolve-DisplayDailyPath($summary, [string]$dataRoot) {
 
 function Get-ResultMessage($summary, [string]$displayPath) {
     $lines = @()
-    $elapsed = $summary.elapsed_pipeline_seconds
     $agent = $summary.agent_seconds
-    if ($null -ne $elapsed -and $null -ne $agent) {
-        $lines += "本次耗时：脚本 $elapsed 秒；端到端 $(Format-Duration ([double]$agent))"
-    }
-    elseif ($null -ne $elapsed) {
-        $lines += "本次耗时：脚本 $elapsed 秒"
-    }
-    elseif ($null -ne $agent) {
-        $lines += "本次耗时：端到端 $(Format-Duration ([double]$agent))"
-    }
-    else {
-        $lines += '本次耗时：未记录'
-    }
+    if ($null -ne $agent) { $lines += "端到端耗时：$(Format-Duration ([double]$agent))" }
+    else { $lines += '端到端耗时：未记录' }
+    $lines += "分析资料 $($summary.messages_new) 条：文章 $($summary.articles) 篇｜图文 $($summary.image_text) 条｜视频 $($summary.videos) 个｜你给自己的随笔 $($summary.notes) 条｜贴图 $($summary.images) 张"
     if ($summary.range_start -and $summary.range_end) {
-        $lines += "分析时间范围：$($summary.range_start) 至 $($summary.range_end)"
+        $lines += "时间范围：$($summary.range_start) 至 $($summary.range_end)"
     }
     else {
-        $lines += '分析时间范围：本次无新增消息（全部重复或无时间范围）'
+        $lines += '时间范围：本次无新增消息（全部重复或无时间范围）'
     }
-    $lines += "共 $($summary.messages_new) 条消息（新增）：文章 $($summary.articles) 篇、图文 $($summary.image_text) 条、视频 $($summary.videos) 个、随笔 $($summary.notes) 条、贴图 $($summary.images) 张"
     $lines += "去重跳过 $($summary.messages_dup) 条"
     if ($null -ne $summary.unread) {
-        $lines += "未读 $($summary.unread) 条；只能在微信或 App 里看的 $($summary.manual) 条（不算未读，链接在日报末尾）；已看图 $($summary.images_viewed) 张"
+        $lines += "未读 $($summary.unread) 条"
+        $lines += "只能在微信或 App 里看的 $($summary.manual) 条（链接在日报末尾）"
+        $lines += "已看图 $($summary.images_viewed) 张"
     }
     if ($summary.body_status -eq 'placeholder') { $lines += '正文待 Agent 撰写' }
     if ($displayPath) { $lines += ("日报：" + $displayPath) }
     elseif ($summary.daily_path) { $lines += ("日报：" + [string]$summary.daily_path) }
     $lines += ''
-    $lines += '请选择：查看今日日报（默认） / 打开所在文件夹并复制路径 / 今天先不看。'
+    $lines += '请选择：查看今日日报（默认）／打开所在文件夹并复制路径／今天先不看'
     return ($lines -join "`n")
+}
+
+function ConvertTo-WindowText([string]$text) {
+    # WinForms TextBox 只把 CRLF 当换行：统一成 `r`n，保证每项真的另起一行。
+    return (($text -replace "`r`n", "`n") -replace "`n", "`r`n")
 }
 
 function Show-FailForm {
@@ -134,7 +131,7 @@ function Show-FailForm {
     $box.BackColor = $form.BackColor
     $box.Location = New-Object System.Drawing.Point(16, 16)
     $box.Size = New-Object System.Drawing.Size(488, 280)
-    $box.Text = $Message
+    $box.Text = ConvertTo-WindowText $Message
     $form.Controls.Add($box)
 
     $ok = New-Object System.Windows.Forms.Button
@@ -174,7 +171,7 @@ function Show-ResultForm {
     $box.BackColor = $form.BackColor
     $box.Location = New-Object System.Drawing.Point(16, 16)
     $box.Size = New-Object System.Drawing.Size(528, 300)
-    $box.Text = $Message
+    $box.Text = ConvertTo-WindowText $Message
     $form.Controls.Add($box)
 
     $btnView = New-Object System.Windows.Forms.Button

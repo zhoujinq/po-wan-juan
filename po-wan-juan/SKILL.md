@@ -3,13 +3,15 @@ name: po-wan-juan
 description: 破万卷：使用者明确说「启动每天破万卷」后才进入每日循环——每晚接收当天微信聊天导出 zip，先去重（批内＋跨天，硬性），再按载体分给 5–10 个并行子 Agent 做轻量抽取（公众号纯文/图文/纯图、贴图：看图理解画面并抄出图内文字；视频号、Bilibili 与其他视频：先抓字幕，没有字幕则用本机 SenseVoice-Small 转写），再由多个豆包工作 CLI 并行逐篇读全文写结构化笔记，最后按 v1.6 三层格式写日报（今日摘要≤400字结论／今日收获 8–15 条≤1000字／分类档案六类不限长），过结构、反例、覆盖率、笔记与独立评审（LLM-as-Judge）五道门才交付；完整抽取与消化知识写入 Agent 记忆，原始投喂与证据落盘本地档案；每周另给约 1000 字周总结并推荐一篇值得亲读的文章。面向人的输出只有日报和周总结。v1.4.0 起图片由脚本下载、看图有硬门槛，v1.5.0 起执行卡只剩几行、做法全在本文件，任何 Agent（Grok Bot、豆包工作、Workbuddy 或其他）都按同一份写法标准、同一个 --strict 校验器与 finish-daily 收尾弹窗交付，格式与质量一致。也支持单篇轻量抽取。用户提到“破万卷：这是今天的聊天记录”、“破万卷”“启动每天破万卷”“停止每天破万卷”“每日投喂”“zip 投喂”“阅读聊天记录”“读一篇/一本书/一个视频”“每周亲读”，「完整执行卡」「print-daily-prompt」，或安装、预览、卸载每日 22 点提醒时使用。
 ---
 
-# 破万卷（v1.6.0）
+# 破万卷（v1.7.0）
 
 **定位一句话（v1.6）：先给结论，再给收获，最后留全档。** 日报分三层：「今日摘要」只写结论（≤400 字，不标来源），材料碰到他的主线时说清对他意味着什么；「今日收获」挑最好的 8–15 条具体知识/判断/新信息，每条一句「对你有什么用」＋来源编号；「分类档案」按课题/点子/新信息/真知灼见/时政热点/技术突破六类尽量全地归档，读过但不留的每条一句理由。第6轮「个人认知教练」那套写法（看出一件关于我自己的事＋小动作、固定开头、正文禁清单、三行材料）已删除；「小动作」「今天最值得带走的」现在是禁用写法。
 
+**v1.7：摘要要下判断，不要复述。** 「不编造」不等于「不下判断」。今日摘要第一句必须是一句判断，把当天的外部材料和他自己的话串起来；每一句都回答「这对他意味着什么」；有依据的推断可以写，替他编行动、计划或情绪仍然禁止。禁止「外部材料一段、你自己的记录一段」的并列复述——换个人也能写出来的句子，写了等于没写。标杆写法见 `references/coach-writing-standard.md` 第一层的正例与反例（真实正反例只放本机 `<数据目录>\profile\judge-examples.md`）。
+
 降低筛选与阅读成本，把关键阅读和最终判断留给用户。**易用性第一**：一句明确的话启动、每天丢一个 zip、在 30–60 分钟内看到当天日报（先读 400 字内的今日摘要即可）。面向使用者的输出只有**每日三层日报**与**每周周总结（约 1000 字＋一篇亲读推荐）**。个人档案只是可阅读、可修改、可回滚的文件，不是训练完成的模型或真人意识。
 
-## 每日流程（v1.6.0：两阶段＋五道门；执行卡不带 zip 路径，zip 路径在上一条消息里；做法全在这里）
+## 每日流程（v1.7.0：两阶段＋五道门；执行卡不带 zip 路径，zip 路径在上一条消息里；做法全在这里）
 
 本文件是唯一事实来源。22:00 弹窗复制出来的「今日执行卡」（模板 `references/daily-run-prompt.md`，由 `print-daily-prompt` 或 Windows 提醒填好）只有几行：今天日期、数据目录、本文件位置、视频模式说明和要交付什么。接到这张卡的 Agent 可能在任何客户端、任何项目、没有前后文的新对话里——它只要读完本节、照着做，就能交出和往常同一格式、同一质量的日报。不需要问用户整理格式或填字段；Grok Bot、豆包工作 CLI、Workbuddy 与其他 Agent 走的是同一条路（跨 Agent 统一交付），`adapters/` 只补各家怎么调用命令。
 
@@ -26,20 +28,20 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 
 **3. 阶段一：并行逐篇读全文，写结构化笔记。** `python scripts/powanjuan.py notes-run --root "<数据目录>" --date <日期>`。它先 `notes-plan`（只取读到全文的条目：全文已读／用户原文／已看画面／已读节选，按篇幅均衡分成 5 批左右，每批一份任务书在 `state/notes-<日期>/`），再给每批派一个本机豆包工作 CLI 并行读全文（派活脚本路径写在 `<数据目录>\config.json` 的 `v16.dispatch`，模型默认读派活目录的 `doubao-defaults.json`），最后 `notes-collect` 把每条笔记（`id/read/title/gist/points/category/keep/use_for_you/not_keep_reason`）校验后收进 `memory/notes/<日期>/<条目ID>.json`，并拼出撰写底稿 `state/notes-digest-<日期>.md`。缺的条目用 `notes-run --only-missing` 补派；加 `--exclude-user-notes` 时他自己写给自己的随笔不派出去，由宿主自己按同一字段写笔记再 `notes-collect`；豆包返回 ok:false 但笔记已写好的，以实际产出为准。宿主自己就是能并行的 Agent 时，也可以按 `state/notes-<日期>/batch-*.md` 自己分给子 Agent，产出后用 `notes-collect --from <目录>` 收。
 
-**4. 阶段二：写三层日报。** 先读 `references/coach-writing-standard.md`、`references/gold/` 下三份虚构金标准（含输入与配套笔记），再读 `<数据目录>\profile\coach-profile.json`（主线优先级 `main_lines`、事实纠偏 `facts`）和 `state/notes-digest-<日期>.md`（需要细节时回看 `memory/extracts/<日期>/`）。把草稿里三处【待撰写】换成：
-- `## 今日摘要`：≤400 字，只写结论，不标来源、不放标题和链接；没有固定开头。材料碰到他的主线（按画像优先级）时，说清这对他意味着什么。确实重要才写一句「行动：……」，不重要就不写。
+**4. 阶段二：写三层日报。** 先读 `references/coach-writing-standard.md`、`references/gold/` 下三份虚构金标准（含输入与配套笔记），再读 `<数据目录>\profile\coach-profile.json`（主线优先级 `main_lines`、事实纠偏 `facts`）和 `state/notes-digest-<日期>.md`。**写今日摘要前必须回到原文和他的原话**：`python scripts/powanjuan.py sources-digest --root "<数据目录>" --date <日期>` 生成 `state/sources-<日期>.md`（每条抽取的全文＋他随笔的原话），完整读一遍再下笔；笔记只是索引，不能只拿笔记汇总再复述。把草稿里三处【待撰写】换成：
+- `## 今日摘要`：≤400 字，不标来源、不放标题和链接；没有固定开头。**第一句必须是一句判断**，把今天的外部材料和他自己的话串起来（不能是「今天材料里有几条线」这种报目录）；**每一句都回答对他意味着什么**；禁止「外部材料一段、你自己的记录一段」的并列复述。他的主线照常写：P0 身心健康与生活质量、亲密关系、工作与求职（当前求职准备同为 P0：可以写判断，只是不展开公司内部细节）、投资。确实重要才写一句「行动：……」，不重要就不写。
 - `## 今日收获`：最好的 8–15 条，编号列表，合计≤1000 字。每条＝一个具体知识/判断/新信息＋一句「对你有什么用」＋末尾来源编号，如〔006〕或〔002、006〕。
 - `## 分类档案`：六个 `### 课题`／`### 点子`／`### 新信息`／`### 真知灼见`／`### 时政热点`／`### 技术突破`（没有写「无」），每条带〔编号〕，尽量全；最后 `### 读过但不留`，读过但不保留的每条一句具体理由（证明读过）。
 - 每条读到全文的条目都要在今日收获或分类档案出现（覆盖率 100%）；没读到的条目不要编造：需人工、视频未解析、未读的一律不引用，只在「今日材料」里如实标注。
-- 只写材料里的事实和他自己说过的话：不揣测他的情绪和动机；归因以画像 `facts` 为准；不强行拔高；认知重构写成收益框架（「选哪个都会赚」），不写成「哪个都不亏」；不编造刻意的练习。
+- 事实只来自材料和他自己说过的话；**有依据的推断可以写、也应该写**（把几条材料和他的原话串成判断，每一环都找得到依据），但不替他编行动、计划或情绪，不揣测动机；归因以画像 `facts` 为准；不强行拔高；认知重构写成收益框架（「选哪个都会赚」），不写成「哪个都不亏」；不编造刻意的练习。
 
-**5. 自检两道门。** `python scripts/powanjuan.py validate-daily --strict --file "<数据目录>\daily\<日期>.md"`：结构（三层、字数、条数、六类、来源编号、不留理由）、禁用写法（「小动作」「今天最值得带走」）、反例回归（损失框架、强行拔高、造作练习、揣测情绪、画像驱动的归因错误）、覆盖率（漏条、引用未读条目）、逐篇笔记是否齐全、看图门槛。不通过按 `violations` 改。
+**5. 自检两道门。** `python scripts/powanjuan.py validate-daily --strict --file "<数据目录>\daily\<日期>.md"`：结构（三层、字数、条数、六类、来源编号、不留理由）、禁用写法（「小动作」「今天最值得带走」）、摘要写法（v1.7：`summary_lead_not_judgment` 首句不是判断、`summary_parallel_restatement` 外部材料／你的记录并列复述）、反例回归（损失框架、强行拔高、造作练习、揣测情绪、画像驱动的归因错误）、覆盖率（漏条、引用未读条目）、逐篇笔记是否齐全、看图门槛。不通过按 `violations` 改。
 
-**6. 独立评审（LLM-as-Judge）。** `python scripts/powanjuan.py judge-run --root "<数据目录>" --date <日期> --model "<评审模型>" --writer-model "<你自己的模型>"`（也可写进 config 的 `v16.model` / `v16.writer_model`）。评审必须用与撰写不同的模型：脚本把今日摘要和今日收获逐句编号（S01…），连同 rubric（logic 逻辑断层/强行拔高、generic 空话套话、speculation 揣测情绪动机、misattribution 归因错误、unfaithful 与来源不符、banned 禁用写法）、画像摘录和来源笔记写成 `state/judge-<日期>-prompt.md`，派豆包 CLI 的评审模型逐句打分。脚本不信评审自报的结论，本地重算：漏审一句、任何一句有问题、四个维度（logic/specific/attribution/faithful）任一低于 4 分都算不通过，并返回具体到句子的问题清单。不通过就按清单改写，再跑第 5、6 步，最多 3 轮。评审记录 `state/judge-<日期>.json` 绑定正文的 sha256，正文改过就必须重评。宿主没法调豆包时，可以 `judge-prompt` 生成提示词交给另一个模型，再 `judge-record --verdict-file <结果> --judge-model … --writer-model …` 记录。
+**6. 独立评审（LLM-as-Judge）。** `python scripts/powanjuan.py judge-run --root "<数据目录>" --date <日期> --model "<评审模型>" --writer-model "<你自己的模型>"`（也可写进 config 的 `v16.model` / `v16.writer_model`）。评审必须用与撰写不同的模型：脚本把今日摘要和今日收获逐句编号（S01…），连同 rubric（logic 逻辑断层/强行拔高、generic 空话套话、speculation 揣测情绪动机、misattribution 归因错误、unfaithful 与来源不符、banned 禁用写法、restatement 只描述不判断的复述——一票否决），连同摘要正反例（本机 `<数据目录>\profile\judge-examples.md`，没有就用仓库里的脱敏示例）、画像摘录、当天全部笔记（不只是收获引用的）和他随笔的原话写成 `state/judge-<日期>-prompt.md`，派豆包 CLI 的评审模型逐句打分。脚本不信评审自报的结论，本地重算：漏审一句、任何一句有问题、四个维度（logic/specific/attribution/faithful）任一低于 4 分都算不通过，并返回具体到句子的问题清单。不通过就按清单改写，再跑第 5、6 步，最多 3 轮。评审记录 `state/judge-<日期>.json` 绑定正文的 sha256，正文改过就必须重评。宿主没法调豆包时，可以 `judge-prompt` 生成提示词交给另一个模型，再 `judge-record --verdict-file <结果> --judge-model … --writer-model …` 记录。
 
 **7. 收尾。** `python scripts/powanjuan.py finish-daily --root "<数据目录>" --date <日期> --agent-seconds <端到端秒数>`。它重算「今日材料」，再跑一遍第 5 步全部门控，并要求有针对当前正文、已通过的独立评审，全过才写结果摘要并弹一次「破万卷·今日结果」窗。3 轮仍不通过不要硬交，运行 `finish-daily --give-up`，弹窗告诉用户卡在哪条规则，并在对话里说明。`popup.verified=false` 或 `popup.method=stdout` 时把 `popup.message` 原样贴给用户。
 
-**8. 交付。** 对话里贴「今日摘要」和「今日收获」原文，附日报路径 `<数据目录>\daily\<日期>.md`（分类档案只在文件里），然后结束本轮。所有成果都在数据目录下（`daily/`、`memory/extracts/`、`memory/notes/`、`archive/`、`inbox/`、`state/`），不要另存。
+**8. 交付。** 对话里只简短告知完成情况，附日报路径 `<数据目录>\daily\<日期>.md`；**不要在对话里贴「今日摘要」「今日收获」原文**（他自己打开 MD 看），然后结束本轮。所有成果都在数据目录下（`daily/`、`memory/extracts/`、`memory/notes/`、`archive/`、`inbox/`、`state/`），不要另存。
 
 **为什么这些边界不能松：** 聊天原文、日报、画像和 zip 是他的私人记录，只留本机，不上传、不进任何仓库。微信「环境异常/去验证」页只识别、不绕过：不伪造签名、不伪装微信客户端、不自动点验证，被拦的条目标「需人工」并附链接，由他自己点开。cookie、token 不写进文件、日志或对话。
 
@@ -53,7 +55,7 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 
 **状态分类（脚本判定，单一信源）**：`全文已读`／`用户原文`／`已看画面`／`已读节选`／`待看图`（没看完，算未读且挡住 finish-daily）／`重复（同 0xx）`／`需人工（验证墙/App内页/视频号/微信内页/需登录/导出无网址/语音/视频文件…）`／`视频未解析（默认模式）`（默认不解析视频；不算未读，不挡 finish-daily）／`内容已删除`／`仅摘要`／`无法访问`／`未读全文`。需人工、重复、内容已删除不算未读，单列在「不算未读」。
 
-`validate-daily --strict`（v1.6）查：三层结构与顺序、今日摘要≤400 字且不标来源、今日收获 8–15 条≤1000 字且每条有「对你」和末尾来源、分类档案六类＋读过但不留（每条带编号、不留要有理由）、禁用写法（`banned_small_action`「小动作」、`banned_fixed_lead`「今天最值得带走」）、反例回归（`loss_frame`、`forced_uplift`、`contrived_action`、`emotion_guess`、画像驱动的 `misattribution`）、覆盖率（`coverage_missing`、`cited_unread`、`cited_unknown`）、逐篇笔记（`notes_missing`、`notes_invalid`）、看图门槛 `image_unviewed`、分隔线后缺「今日材料」、旧格式。`finish-daily` 另查独立评审（`judge_missing`／`judge_stale`／`judge_failed`）。反例见 `references/counter/`（含 12-10 旧日报四类错误的虚构改写 counter-5，以及套上三层格式仍犯同样错误的 counter-6），它们必须判不合格；本机可用 `regress --files <旧日报备份> --root <数据目录> --expect …` 对真实旧日报做回归（只报规则名，不回显原文）。
+`validate-daily --strict`（v1.6）查：三层结构与顺序、今日摘要≤400 字且不标来源、今日收获 8–15 条≤1000 字且每条有「对你」和末尾来源、分类档案六类＋读过但不留（每条带编号、不留要有理由）、禁用写法（`banned_small_action`「小动作」、`banned_fixed_lead`「今天最值得带走」）、摘要写法（v1.7：`summary_lead_not_judgment`、`summary_parallel_restatement`）、反例回归（`loss_frame`、`forced_uplift`、`contrived_action`、`emotion_guess`、画像驱动的 `misattribution`）、覆盖率（`coverage_missing`、`cited_unread`、`cited_unknown`）、逐篇笔记（`notes_missing`、`notes_invalid`）、看图门槛 `image_unviewed`、分隔线后缺「今日材料」、旧格式。`finish-daily` 另查独立评审（`judge_missing`／`judge_stale`／`judge_failed`）。反例见 `references/counter/`（含 12-10 旧日报四类错误的虚构改写 counter-5，以及套上三层格式仍犯同样错误的 counter-6，和 v1.7 的并列复述式摘要 counter-7），它们必须判不合格；本机可用 `regress --files <旧日报备份> --root <数据目录> --expect …` 对真实旧日报做回归（只报规则名，不回显原文）。
 
 生成执行卡：`python scripts/powanjuan.py print-daily-prompt --root "<数据目录>" [--date YYYY-MM-DD] [--zip "<附件>"]`（没给 `--zip` 时，在本机 WeChatBridge 收件箱找当天最新的、自己发给自己的那份导出；和别人的聊天不会被选中）。Windows 提醒的 `-PrintPrompt` 与 22:00 弹窗/剪贴板输出同一份执行卡。人的触发口令仍是「破万卷：这是今天的聊天记录」。
 
@@ -148,7 +150,7 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
    python scripts/powanjuan.py validate-daily --strict --file "<日摘路径>"
    ```
 
-   v1.6 规则见上文「每日流程」第 5–7 步：字数上限只管「今日摘要」，收获、档案、覆盖率、笔记、反例和独立评审各有门控；`violations` 只给规则名、提示与字符序号，不回显原文。对话里展示今日摘要与今日收获原文和日报位置；抽取结果只落盘，不逐条推送。交付后立即结束本轮，不空转等待。
+   v1.6 规则见上文「每日流程」第 5–7 步：字数上限只管「今日摘要」，收获、档案、覆盖率、笔记、反例和独立评审各有门控；`violations` 只给规则名、提示与字符序号，不回显原文。对话里只简短告知完成情况和日报位置，不贴今日摘要与今日收获原文；抽取结果只落盘，不逐条推送。交付后立即结束本轮，不空转等待。
 6. **结果摘要与弹窗（v1.1.0 起为默认路径：`finish-daily` 验收通过后自动完成；以下为分步命令）**：`python scripts/powanjuan.py daily-summary --root "<数据目录>" --date YYYY-MM-DD [--agent-seconds N]` 写 `state/summary-<date>.json`（脚本耗时、可选端到端耗时、本次新消息时间范围、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报路径、`body_status`；只统计 message_time 落在新范围内的条目，遗留条目计入 `excluded_stale`）。`body_status`：正文仍是【待撰写】占位/缺失/空白为 `placeholder`，已撰写为 `final`。Windows 下 `scripts/show-result.ps1 -SummaryPath "<summary.json>"` 弹「破万卷·今日结果」自绘窗（不自动关闭）：默认「查看今日日报」打开 md；「打开所在文件夹并复制路径」用 Explorer `/select` 并复制人类入口路径；「今天先不看」只关本次窗口。占位时加一行「正文待 Agent 撰写」；`-PrintMessage` 只打印不弹窗；`-NoOpen` 保留。`run-daily --notify` 可在结束后自动完成（默认关闭）。
 7. **不制造伪洞察**：若今天没有值得打断用户的内容，诚实输出“今天没有值得打断你的内容”，可附一个需要用户判断的问题；不编造与用户目标、职业或处境的关系。
 8. **无人值守草稿只是占位**：`run-daily` 自动生成的日报是三层骨架，每层一处【待撰写】占位（validator 判不合格，`draft_is_placeholder: true`），非正文只有三行「今日材料」（计数／未读与原因／明细位置）；输出 JSON 附 `writing_brief`（写法规则要点＋画像文件路径，不含画像内容）。Agent 必须先跑 `notes-run` 拿到逐篇笔记，按「每日流程」写三层、过五道门后才能交付；占位稿不得当成最终日报。
@@ -256,6 +258,7 @@ description: 破万卷：使用者明确说「启动每天破万卷」后才进�
 - `validate-daily`（v1.6）：校验三层日报——「今日摘要」≤400 字（字数只算这一层）、今日收获 8–15 条≤1000 字、分类档案六类＋读过但不留；`--strict` 再加禁用写法、反例回归、画像驱动的归因校验，文件在 `daily/` 下时还查覆盖率、逐篇笔记和看图门槛；`--profile` 可为不在 `daily/` 下的文件指定画像。退出码 2 表示不合格，`violations` 只给规则名/提示/字符序号或条目编号，不回显原文。
 - `notes-plan` / `notes-run` / `notes-collect` / `notes-check`（v1.6 阶段一）：分批写豆包读全文任务书／并行派豆包工作 CLI 并收集／把会话目录里的笔记校验后收进 `memory/notes/<日期>/`／检查笔记是否齐全合格。
 - `judge-prompt` / `judge-run` / `judge-record`（v1.6 独立评审）：生成逐句编号的评审提示词／派与撰写不同的模型评审并记录／记录外部评审的 JSON。通过与否由脚本按逐句结论和维度分本地重算，评审记录绑定正文 sha256。
+- `sources-digest`（v1.7）：把当天每条抽取的全文和他随笔的原话拼成 `state/sources-<日期>.md`（本机私有），写今日摘要前必读。
 - `regress`（v1.6）：反例回归，旧日报跑全部门控必须判不合格；`--expect` 列出必须命中的规则名。
 - `print-daily-prompt`（v1.3.0）：打印给 Agent 的完整每日执行卡（纯文本）。可填 `--root`、`--skill-dir`、`--date`、`--zip`；未给 `--zip` 时默认在本机 WeChatBridge 收件箱查找当天最新导出（`--no-auto-zip` 关闭）。`--json` 以 JSON 输出（含 `text` 字段）。不创建目录、不弹窗。
 - `pending-views`（v1.4.0）：列出当天还没记录看图描述的图片（条目 ID、模式 each/batch、图片绝对路径、多图总览 `contact_sheet`）。

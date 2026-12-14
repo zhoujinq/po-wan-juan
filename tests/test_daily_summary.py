@@ -421,18 +421,18 @@ class ShowResultTests(unittest.TestCase):
 
     def test_print_message_contains_duration_range_counts_path(self):
         out = self.print_message()
-        self.assertIn("本次耗时：脚本 9.6 秒", out)
-        self.assertIn("端到端 12 分 34 秒", out)
-        self.assertIn("分析时间范围：2026-12-02 16:16 至 2026-12-02 22:06", out)
-        self.assertIn("共 12 条消息（新增）", out)
-        self.assertIn("文章 5 篇", out)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "端到端耗时：12 分 34 秒")
+        self.assertTrue(lines[1].startswith("分析资料 12 条：文章 5 篇｜"), lines[1])
+        self.assertNotIn("脚本", out)
+        self.assertIn("时间范围：2026-12-02 16:16 至 2026-12-02 22:06", out)
         self.assertIn("图文 3 条", out)
         self.assertIn("视频 2 个", out)
-        self.assertIn("随笔 2 条", out)
+        self.assertIn("你给自己的随笔 2 条", out)
         self.assertIn("贴图 4 张", out)
         self.assertIn("去重跳过 77 条", out)
         self.assertIn(self.summary["daily_path"], out)
-        self.assertIn("请选择：查看今日日报（默认） / 打开所在文件夹并复制路径 / 今天先不看。", out)
+        self.assertIn("请选择：查看今日日报（默认）／打开所在文件夹并复制路径／今天先不看", out)
 
     def test_print_message_null_range_says_no_new_messages(self):
         self.summary["range_start"] = None
@@ -440,13 +440,13 @@ class ShowResultTests(unittest.TestCase):
         self.summary["messages_new"] = 0
         out = self.print_message()
         self.assertIn("本次无新增消息", out)
-        self.assertIn("共 0 条消息（新增）", out)
+        self.assertIn("分析资料 0 条", out)
 
     def test_print_message_without_agent_seconds(self):
         self.summary["agent_seconds"] = None
         out = self.print_message()
-        self.assertIn("本次耗时：脚本 9.6 秒", out)
-        self.assertNotIn("端到端", out)
+        self.assertIn("端到端耗时：未记录", out)
+        self.assertNotIn("脚本", out)
 
     def test_print_message_placeholder_body_adds_line(self):
         # 第6轮：日报仍是占位时，弹窗加一行「正文待 Agent 撰写」

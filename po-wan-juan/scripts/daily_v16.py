@@ -48,6 +48,7 @@ JUDGE_ISSUES = {
     "misattribution": "归因错误（与画像事实不符）",
     "unfaithful": "与来源不符或编造",
     "banned": "出现禁用写法",
+    "restatement": "只描述不判断的复述（换个人也写得出来，一票否决）",
 }
 JUDGE_PASS_SCORE = 4
 
@@ -77,6 +78,34 @@ COUNTER_RULES = (
 )
 
 DEFAULT_ATTRIBUTION_TRIGGERS = ("内耗", "消耗", "被耗", "耗着", "耗尽", "心累")
+
+# v1.7：今日摘要必须是判断，不是复述（规则写成通用模式，不含任何私人原文）
+SUMMARY_LEAD_RE = re.compile(
+    r"^(?:今天|今日)?(?:的)?(?:外部)?(?:材料|内容|转发|文章|消息|信息)(?:里|中)?(?:有|主要|一共|共|讲了|集中在)"
+    r"|有[一二两三四五六七八九十\d]+\s*(?:条|个)(?:线|主线|主题|方向)(?:最|比较)?(?:清楚|明显|值得|突出)"
+    r"|^(?:今天|今日)你?(?:看|读|转|收藏)了")
+SUMMARY_SPLIT_RE = re.compile(
+    r"(?m)^\s*(?:另外[，,]?\s*|而\s*)?你(?:自己)?的(?:记录|随笔|笔记|消息|原话|自述)(?:里|中|方面|这边)")
+
+
+def summary_insight_violations(body: str) -> list[dict]:
+    """v1.7：摘要第一句必须是判断；禁止「外部材料一段、你自己的记录一段」的并列复述。"""
+    raw = parse_layers(body).get(LAYER_SUMMARY, "")
+    summary = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("#")).strip()
+    if not summary:
+        return []
+    out: list[dict] = []
+    first = next((s.strip() for s in SENTENCE_SPLIT_RE.split(summary.replace("\n", " ")) if s.strip()), "")
+    if SUMMARY_LEAD_RE.search(first):
+        out.append(_v("summary_lead_not_judgment",
+                      "今日摘要第一句必须是一句判断，把今天的外部材料和他自己的话串起来；"
+                      "不要用「今天材料里有几条线」这种报目录式开头。"))
+    match = SUMMARY_SPLIT_RE.search(summary)
+    if match:
+        out.append(_v("summary_parallel_restatement",
+                      "今日摘要不要写成「外部材料一段、你自己的记录一段」的并列复述："
+                      "用判断把两边串成一条线，每一句都回答这对他意味着什么。", match.start()))
+    return out
 
 
 def compact_len(text: str) -> int:
@@ -474,11 +503,16 @@ JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
 ## 评分标准（rubric）
 逐句检查，每句给出 ok（true/false）和 issues（可多选，取值见下），并用一句话说明 why：
 - logic：逻辑断层、跳跃或强行拔高——例如从一件小事直接推出「底气」「人生」之类的大结论，中间没有推理。
+  有依据的综合归纳（把几条材料和他的原话串成一个判断，每一环都能在来源笔记或他的原话里找到）不算 logic，也不算 unfaithful；不要因为「比原文多归纳了一步」就判过度。
 - generic：空话套话——换一个人、换一天也成立的句子（如「保持学习」「关注健康」「要有长期主义」）。
 - speculation：揣测他的情绪、动机、潜意识（如「你真正难受的也许是……」「你其实害怕……」），材料里他没说过的不算事实。
 - misattribution：归因与画像 facts 不符（例如把某种消耗归到画像明确说「不是原因」的事情上）。
-- unfaithful：与来源笔记不符、夸大或编造（每条收获末尾〔编号〕指向下方来源笔记，逐条核对）。
+- unfaithful：与来源笔记或他的原话不符、夸大或编造（每条收获末尾〔编号〕指向下方来源笔记；摘要和收获里引用的他的话，到下方「他自己的原话」里核对，找得到就不是编造）。替他编行动、计划或情绪才算编造；有依据的推断不算。
 - banned：出现「小动作」「今天最值得带走的」这类禁用写法，或刻意造作的练习（如故意不买本来要买的东西）、把认知重构写成损失框架（「哪个都不亏」而不是「选哪个都会赚」）。
+- restatement（一票否决）：只描述、不判断的复述——把材料讲了什么、他记了什么原样报一遍，没回答「这对他意味着什么」，换一个人读同样的材料也写得出来。今日摘要第一句如果不是一句把外部材料和他自己的话串起来的判断，判 restatement；「外部材料一段、你自己的记录一段」的并列写法，整段每句都判 restatement。
+
+## 摘要正例与反例（校准尺子：正例的写法才算合格）
+{examples}
 
 另外给四个维度各打 1–5 分（5 最好）：
 {dimensions}
@@ -489,8 +523,11 @@ JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
 ## 待审句子（必须对每个编号都给结论，一个都不能漏）
 {sentences}
 
-## 来源笔记（今日收获引用的条目）
+## 来源笔记（当天全部逐篇笔记，不只是今日收获引用的）
 {notes}
+
+## 他自己的原话（随笔原文：核对摘要和收获里引用的他的话）
+{own_words}
 
 ## 输出格式（只输出这一个 JSON，不要任何其它文字）
 ```json
@@ -537,7 +574,14 @@ def profile_digest(profile: dict) -> str:
     return "\n".join(lines) or "（画像缺失：按通用读者判断）"
 
 
-def build_judge_prompt(body: str, profile: dict, notes_text: str) -> tuple[str, list[dict]]:
+DEFAULT_JUDGE_EXAMPLES = """正例（合格：第一句就是判断，外部材料和他自己的话串成一条线，每句回答对他意味着什么）：
+「你转给自己的那句『底线一松，路就走不远』，今天已经落进了你看机会的标准：要的不是光环，是能分到结果的位置。看技术方向也是同一个动作——大方向不变，形态不重要。这不是摇摆，是把方向和路径分开。」
+反例（不合格，整段判 restatement：报目录式开头，外部材料一段、你的记录一段并列复述，换个人也写得出来）：
+「今天外部材料里有两条线最清楚。一是某行业的组织调整，二是某产品负责人跳槽。这几条给你谈行业布局提供了具体依据。你自己的记录里，凌晨写了睡得晚，晚上写下一条做决定的规则。」"""
+
+
+def build_judge_prompt(body: str, profile: dict, notes_text: str, own_words: str = "",
+                       examples: str = "") -> tuple[str, list[dict]]:
     sentences = judge_sentences(body)
     prompt = JUDGE_PROMPT_TEMPLATE.format(
         profile=profile_digest(profile),
@@ -545,6 +589,8 @@ def build_judge_prompt(body: str, profile: dict, notes_text: str) -> tuple[str, 
         pass_score=JUDGE_PASS_SCORE,
         sentences="\n".join(f"- {s['sid']}（{s['layer']}）{s['text']}" for s in sentences),
         notes=notes_text or "（无笔记）",
+        own_words=own_words or "（当天没有他自己的随笔）",
+        examples=examples or DEFAULT_JUDGE_EXAMPLES,
     )
     return prompt, sentences
 

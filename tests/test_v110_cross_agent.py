@@ -116,6 +116,7 @@ class GoldStandardTests(unittest.TestCase):
             "counter-5-v152-coach-errors": {"v16_structure", "banned_small_action", "banned_fixed_lead",
                                             "loss_frame", "forced_uplift", "contrived_action", "emotion_guess"},
             "counter-6-v16-shell-same-errors": {"loss_frame", "forced_uplift", "contrived_action", "emotion_guess"},
+            "counter-7-v16-parallel-restatement": {"summary_lead_not_judgment", "summary_parallel_restatement"},
         }
         for stem, must in expected.items():
             code, result = validate(COUNTER[stem])
@@ -255,7 +256,7 @@ class FinishDailyTests(unittest.TestCase):
             code, result = self.finish(no_popup=True)
         self.assertEqual(code, 0)
         popup.assert_not_called()
-        self.assertIn("分析时间范围", result["popup"]["message"])
+        self.assertIn("时间范围", result["popup"]["message"])
 
     def test_missing_daily(self):
         self.daily.unlink()
@@ -288,13 +289,13 @@ class PopupTests(unittest.TestCase):
 
     def test_message_matches_windows_wording(self):
         text = powanjuan.result_message(self.SUMMARY)
-        self.assertIn("本次耗时：脚本 12.5 秒；端到端 15 分 5 秒", text)
-        self.assertIn("分析时间范围：2026-11-10 08:41 至 2026-11-10 21:47", text)
-        self.assertIn("共 7 条消息（新增）：文章 2 篇、图文 0 条、视频 1 个、随笔 4 条、贴图 0 张", text)
+        self.assertEqual(text.splitlines()[0], "端到端耗时：15 分 5 秒")
+        self.assertIn("时间范围：2026-11-10 08:41 至 2026-11-10 21:47", text)
+        self.assertEqual(text.splitlines()[1], "分析资料 7 条：文章 2 篇｜图文 0 条｜视频 1 个｜你给自己的随笔 4 条｜贴图 0 张")
         self.assertIn("去重跳过 1 条", text)
         self.assertNotIn("正文待 Agent 撰写", text)
         ps1 = (SKILL / "scripts" / "show-result.ps1").read_text(encoding="utf-8-sig")
-        for fragment in ("本次耗时：脚本", "分析时间范围：", "条消息（新增）：文章", "去重跳过", "日报："):
+        for fragment in ("端到端耗时：", "时间范围：", "分析资料 ", "你给自己的随笔", "去重跳过", "日报："):
             self.assertIn(fragment, ps1)
 
     def test_method_selection(self):

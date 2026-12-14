@@ -23,7 +23,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
-$ScriptVersion = '1.5.2'
+$ScriptVersion = '1.7.0'
 $PlaceholderSkill = '<SKILL目录>'
 $PlaceholderRoot = '<数据目录>'
 $PlaceholderZip = '<请附上今天的微信聊天导出 zip>'

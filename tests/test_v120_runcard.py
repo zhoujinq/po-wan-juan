@@ -62,7 +62,7 @@ class RunCardTests(unittest.TestCase):
         )
         self.assertIn("fake-skill", text)
         self.assertIn("SKILL.md", text)
-        self.assertTrue("fake-data" in text and "2026-12-04.md" in text)
+        self.assertTrue("fake-data" in text and "2026-12-04" in text)  # v1.7：删掉「对话里回复…日报路径」一句后，卡里仍有日期和数据目录
         self.assertNotIn("chat.zip", text)  # v1.5.2：zip 路径不进执行卡
         self.assertNotIn(powanjuan.PLACEHOLDER_SKILL_DIR, text)
         self.assertNotIn("{{SKILL_DIR}}", text)

@@ -48,7 +48,7 @@ class ResultPopupV130Tests(unittest.TestCase):
 
     def test_result_message_lists_three_choices_and_human_path(self):
         text = powanjuan.result_message(self.summary, root=self.root)
-        self.assertIn("请选择：查看今日日报（默认） / 打开所在文件夹并复制路径 / 今天先不看。", text)
+        self.assertIn("请选择：查看今日日报（默认）／打开所在文件夹并复制路径／今天先不看", text)
         self.assertIn(str(self.human / "2026-12-04.md"), text)
         self.assertNotIn("点确定打开完整日报", text)
 

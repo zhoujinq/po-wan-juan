@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.6.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.7.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -1168,6 +1168,7 @@ def strict_body_violations(body: str, fmt: str, rest: str, profile: dict | None 
         out.extend(dv.counter_violations(body, profile))
         return out
     out.extend(dv.structure_violations(body))
+    out.extend(dv.summary_insight_violations(body))
     layers = dv.parse_layers(body)
     front = layers.get(dv.LAYER_SUMMARY, "") + "\n" + layers.get(dv.LAYER_GAINS, "")
     for rule, pattern, hint in STRICT_SUMMARY_RULES:
@@ -2679,37 +2680,31 @@ def display_daily_path(summary: dict, root: Path | None = None) -> str | None:
 
 
 def result_message(summary: dict, root: Path | None = None) -> str:
-    """与 show-result.ps1 的 Get-ResultMessage 同一份文案（耗时/时间范围/计数/路径）。"""
+    """与 show-result.ps1 的 Get-ResultMessage 同一份文案。v1.7：第 1 行端到端耗时，第 2 行分析资料总量与分项，其余每项一行。"""
     lines = []
-    elapsed, agent = summary.get("elapsed_pipeline_seconds"), summary.get("agent_seconds")
-    if elapsed is not None and agent is not None:
-        lines.append(f"本次耗时：脚本 {elapsed} 秒；端到端 {format_duration(agent)}")
-    elif elapsed is not None:
-        lines.append(f"本次耗时：脚本 {elapsed} 秒")
-    elif agent is not None:
-        lines.append(f"本次耗时：端到端 {format_duration(agent)}")
-    else:
-        lines.append("本次耗时：未记录")
-    if summary.get("range_start") and summary.get("range_end"):
-        lines.append(f"分析时间范围：{summary['range_start']} 至 {summary['range_end']}")
-    else:
-        lines.append("分析时间范围：本次无新增消息（全部重复或无时间范围）")
+    agent = summary.get("agent_seconds")
+    lines.append(f"端到端耗时：{format_duration(agent)}" if agent is not None else "端到端耗时：未记录")
     lines.append(
-        f"共 {summary.get('messages_new', 0)} 条消息（新增）：文章 {summary.get('articles', 0)} 篇、"
-        f"图文 {summary.get('image_text', 0)} 条、视频 {summary.get('videos', 0)} 个、"
-        f"随笔 {summary.get('notes', 0)} 条、贴图 {summary.get('images', 0)} 张"
+        f"分析资料 {summary.get('messages_new', 0)} 条：文章 {summary.get('articles', 0)} 篇｜"
+        f"图文 {summary.get('image_text', 0)} 条｜视频 {summary.get('videos', 0)} 个｜"
+        f"你给自己的随笔 {summary.get('notes', 0)} 条｜贴图 {summary.get('images', 0)} 张"
     )
+    if summary.get("range_start") and summary.get("range_end"):
+        lines.append(f"时间范围：{summary['range_start']} 至 {summary['range_end']}")
+    else:
+        lines.append("时间范围：本次无新增消息（全部重复或无时间范围）")
     lines.append(f"去重跳过 {summary.get('messages_dup', 0)} 条")
     if "unread" in summary:
-        lines.append(f"未读 {summary.get('unread', 0)} 条；只能在微信或 App 里看的 {summary.get('manual', 0)} 条（不算未读，链接在日报末尾）；"
-                     f"已看图 {summary.get('images_viewed', 0)} 张")
+        lines.append(f"未读 {summary.get('unread', 0)} 条")
+        lines.append(f"只能在微信或 App 里看的 {summary.get('manual', 0)} 条（链接在日报末尾）")
+        lines.append(f"已看图 {summary.get('images_viewed', 0)} 张")
     if summary.get("body_status") == "placeholder":
         lines.append("正文待 Agent 撰写")
     shown = display_daily_path(summary, root=root)
     if shown:
         lines.append(f"日报：{shown}")
     lines.append("")
-    lines.append("请选择：查看今日日报（默认） / 打开所在文件夹并复制路径 / 今天先不看。")
+    lines.append("请选择：查看今日日报（默认）／打开所在文件夹并复制路径／今天先不看")
     return "\n".join(lines)
 
 
@@ -3025,7 +3020,7 @@ def command_finish_daily(args: argparse.Namespace) -> int:
     emit({"ok": True, "version": VERSION, "date": day.isoformat(), "daily": str(daily_file),
           "count_non_whitespace": validation.get("count_non_whitespace"),
           "summary_path": summary["summary_path"], "popup": popup,
-          "deliver": "对话里贴「## 今日摘要」与「## 今日收获」原文＋日报路径（分类档案只在文件里）；popup.method=stdout 时把 popup.message 一并贴出。"})
+          "deliver": "对话里只简短告知完成情况和日报路径，不贴「今日摘要」「今日收获」原文（他自己打开 MD 看）；popup.method=stdout 时把 popup.message 一并贴出。"})
     return 0
 
 
@@ -3210,10 +3205,35 @@ def _daily_body(root: Path, day: date) -> str:
     return body
 
 
+def own_words_text(root: Path, day: date) -> str:
+    """v1.7：他自己写给自己的随笔原文（本机 extracts），评审用来核对摘要里引用的原话。"""
+    dv = daily_v16()
+    folder = root / "memory" / "extracts" / day.isoformat()
+    lines = []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        text = str(entry.get("text") or "").strip()
+        if str(entry.get("status") or "").startswith("用户原文") and text:
+            lines.append(f"〔{dv.short_id(entry.get('id') or path.stem)}〕{entry.get('message_time') or ''}：{text}")
+    return "\n".join(lines)
+
+
+def judge_examples_text(root: Path) -> str:
+    """v1.7：本机私有正反例 <数据目录>/profile/judge-examples.md（不进仓库）；没有就用仓库里的脱敏示例。"""
+    path = root / "profile" / "judge-examples.md"
+    try:
+        return path.read_text(encoding="utf-8-sig").strip() if path.is_file() else ""
+    except OSError:
+        return ""
+
+
 def write_judge_prompt(root: Path, day: date, body: str | None = None) -> tuple[Path, list[dict], str]:
     dv = daily_v16()
     body = _daily_body(root, day) if body is None else body
-    cited = set(dv.refs_in(dv.parse_layers(body).get(dv.LAYER_GAINS, "")))
+    # v1.7：评审看当天全部笔记，不只看今日收获引用到的（否则摘要里他的原话会被误判成编造）
     notes_lines = []
     for path in sorted(dv.notes_dir(root, day).glob("*.json")):
         try:
@@ -3221,9 +3241,9 @@ def write_judge_prompt(root: Path, day: date, body: str | None = None) -> tuple[
         except (OSError, ValueError):
             continue
         sid = dv.short_id(note.get("id") or path.stem)
-        if sid in cited:
-            notes_lines.append(f"〔{sid}〕{note.get('title') or ''}：{note.get('gist')}｜要点：" + "；".join(note.get("points") or []))
-    prompt, sentences = dv.build_judge_prompt(body, dv.load_profile(root), "\n".join(notes_lines))
+        notes_lines.append(f"〔{sid}〕{note.get('title') or ''}：{note.get('gist')}｜要点：" + "；".join(note.get("points") or []))
+    prompt, sentences = dv.build_judge_prompt(body, dv.load_profile(root), "\n".join(notes_lines),
+                                              own_words_text(root, day), judge_examples_text(root))
     path = root / "state" / f"judge-{day.isoformat()}-prompt.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(prompt, encoding="utf-8")
@@ -3307,6 +3327,43 @@ def command_judge_run(args: argparse.Namespace, runner=None) -> int:
     result["dispatch"] = {k: run.get(k) for k in ("ok", "workdir", "result_md", "exit_code")}
     emit(result)
     return 0 if record["pass"] else 2
+
+
+def write_sources_digest(root: Path, day: date) -> tuple[Path, int, int]:
+    """v1.7：撰写今日摘要前回到原文——当天每条抽取的全文和他随笔的原话拼成 state/sources-<日期>.md（本机私有）。"""
+    dv = daily_v16()
+    folder = root / "memory" / "extracts" / day.isoformat()
+    lines = [f"# 破万卷 {day.isoformat()} 原文底稿（写今日摘要前必读；本机私有，不上传）", "",
+             "笔记只是索引。摘要的判断要回到这里的原文和他自己的原话。", ""]
+    count = own = 0
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        count += 1
+        status = str(entry.get("status") or "")
+        mine = status.startswith("用户原文")
+        own += 1 if mine else 0
+        sid = dv.short_id(entry.get("id") or path.stem)
+        head = "他自己的原话" if mine else (entry.get("carrier") or entry.get("type") or "")
+        lines.append(f"## 〔{sid}〕{head}｜{status}｜{entry.get('title') or ''}｜{entry.get('message_time') or ''}")
+        text = str(entry.get("text") or "").strip()
+        lines.append(text if text else f"（没有正文：{status}）")
+        lines.append("")
+    out = root / "state" / f"sources-{day.isoformat()}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out, count, own
+
+
+def command_sources_digest(args: argparse.Namespace) -> int:
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    path, count, own = write_sources_digest(root, day)
+    emit({"ok": True, "sources_file": str(path), "items": count, "own_words": own,
+          "next": "写今日摘要前完整读这份原文底稿：第一句写判断，把外部材料和他自己的原话串起来。"})
+    return 0
 
 
 def command_regress(args: argparse.Namespace) -> int:
@@ -3605,6 +3662,11 @@ def build_parser() -> argparse.ArgumentParser:
     rg.add_argument("--expect", nargs="*", help="必须命中的规则名")
     rg.add_argument("--with-judge", action="store_true")
     rg.set_defaults(func=command_regress)
+
+    sd = sub.add_parser("sources-digest", help="v1.7 写今日摘要前回到原文：把当天抽取全文和他随笔的原话拼成 state/sources-<日期>.md")
+    sd.add_argument("--root", required=True)
+    sd.add_argument("--date")
+    sd.set_defaults(func=command_sources_digest)
 
     views = sub.add_parser("pending-views", help="v1.4.0 列出当天还没记录看图描述的图片（含总览图路径）")
     views.add_argument("--root", required=True)

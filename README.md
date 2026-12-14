@@ -2,20 +2,20 @@
 
 **定位一句话：个人认知教练，不是新闻摘要。** 一个可安装的个人阅读分身 Skill：每天把你投喂的微信聊天导出 zip 消化掉——**先去重（批内＋跨天）→ 按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR）→ 合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是标题清单）**，一天约 100 条在 30–60 分钟内完成。完整抽取与消化知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结（这一周认知上的变化），并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
 
-**公开演示 v1.6.0**：https://zhoujinq.github.io/po-wan-juan/  
+**公开演示 v1.7.0**：https://zhoujinq.github.io/po-wan-juan/  
 **Skill 目录**：[`po-wan-juan/`](po-wan-juan/) · **安装与启动**：[`docs/安装与启动.md`](docs/安装与启动.md)
 
 > 公开网站只是介绍与虚构演示，不处理真实记录。你的聊天、档案、评测集和知识库只保存在仓库之外的本地数据目录，不应上传到这个仓库。预览页为 v1.3.0 的每日循环形态（完整执行卡、≤400 字日摘、每周亲读、健壮流水线与自检）。
 
 > **v1.4.0**：图片自动下载＋看图硬门槛（`pending-views` / `record-view`）；验证墙、App 内页、重复单列不算未读；网页并行抓取。详见 [CHANGELOG](CHANGELOG.md)。
 
-## v1.6.0 跨 Agent 快速上手（Grok Bot / 豆包工作 / Workbuddy / 任何 Agent）
+## v1.7.0 跨 Agent 快速上手（Grok Bot / 豆包工作 / Workbuddy / 任何 Agent）
 
 不管在哪个 Agent 里用，**你每天做的事都一样**：附上当天的微信聊天导出 zip，或把 22:00 弹窗复制的完整「今日执行卡」贴进新对话。不必记住长交接词。人的触发口令仍可以是「破万卷：这是今天的聊天记录」。Agent 会写日报、按同一个标准硬性验收、存档并做消息级去重，最后弹一次系统窗「破万卷·今日结果」。格式和质量不因 Agent 不同而变。
 
 | Agent | 怎么接 |
 |---|---|
-| **Grok Bot** | 把发布页的 `po-wan-juan-skill-v1.6.0.zip` 发给它，说“装成我的破万卷 skill，数据目录用 <你的目录>”。详见 [`adapters/grok-bot.md`](po-wan-juan/adapters/grok-bot.md) |
+| **Grok Bot** | 把发布页的 `po-wan-juan-skill-v1.7.0.zip` 发给它，说“装成我的破万卷 skill，数据目录用 <你的目录>”。详见 [`adapters/grok-bot.md`](po-wan-juan/adapters/grok-bot.md) |
 | **豆包工作 CLI** | 每天把 22:00 弹窗复制的完整执行卡贴进去（或运行 `print-daily-prompt` 生成）。详见 [`adapters/doubao-work.md`](po-wan-juan/adapters/doubao-work.md) |
 | **Workbuddy** | 把 [`adapters/generic-agent.md`](po-wan-juan/adapters/generic-agent.md) 的提示词放进自定义指令，见 [`adapters/workbuddy.md`](po-wan-juan/adapters/workbuddy.md) |
 | **其他 Agent** | 同上，用 `generic-agent.md`（需要能读文件、跑 Python 3.10+） |
@@ -53,6 +53,7 @@ python po-wan-juan/scripts/powanjuan.py finish-daily --root "<数据目录>" --d
 - **v1.0.0 聊天落盘存档（第3轮）**：zip 路径直接粘贴给 `ingest-zip`（带/不带引号、含中文空格都行）；先落盘存档到仓库外（原始 zip 留底、聊天记录按实际消息时间范围智能重命名、附件按内容哈希去重、`_存档索引.md` 看合并覆盖/gap/overlap），再只以新消息拆条。重叠导出消息级去重：同内容不同时间不算重复；`archive-backfill` 批量补录旧导出幂等零新增；源目录只读只复制。聊天原文绝不进仓库/证据/报告。
 - **v1.0.0 VCaption/SRT 导出字幕（第3轮，零登录）**：没有 B站登录态时，把浏览器扩展导出的 `.md`/`.srt` 字幕贴给 `bili_cc.py fetch --user-export` 即可离线取字幕（显式贴最优先、不取 cookie）；`--user-export-fallback` 或 `config.bili.user_exports` 按 BV 映射作 CC/AI 之后、ASR 之前的兜底。
 - **v1.0.0 日报新格式＋结果摘要＋结果弹窗（第5轮）**：日报＝`# 破万卷日报 <日期>` → `## 今日摘要`＋正文（≤400字放最前）→ `---` → 非正文信息；`validate-daily` 只数正文，旧格式兼容。`daily-summary` 写 `state/summary-<date>.json`（脚本/端到端耗时、本次新消息时间范围、四类计数、去重跳过、路径；遗留条目不计入）；`show-result.ps1` 弹「破万卷·今日结果」三选项窗（查看今日日报／打开所在文件夹并复制路径／今天先不看；不自动关闭）；`run-daily --notify` 自动串起（默认关闭）。22:00 提醒主文案新增「也可以直接把 zip 的路径贴给 Agent」，降级提示改为「关启动增强/后台两项 → 双击 edge-debug-helper.cmd 输 Y」四步写法。
+- **v1.7.0 摘要下判断**：今日摘要第一句必须是把外部材料和他自己的话串起来的判断，每句回答对他意味着什么，禁止「外部材料一段、你的记录一段」的并列复述（`summary_lead_not_judgment`／`summary_parallel_restatement`）；独立评审新增一票否决 `restatement`，看当天全部笔记和他随笔的原话；新增 `sources-digest` 回到原文；结果弹窗第 1 行端到端耗时、第 2 行分析资料、其余每项一行；对话里不再贴摘要与收获原文。
 - **v1.6.0 三层日报**（取代 v1.0.0 起的「个人认知教练」单段写法）：今日摘要（≤400 字结论）→ 今日收获（8–15 条，每条对你有什么用＋来源编号）→ 分类档案（课题/点子/新信息/真知灼见/时政热点/技术突破＋读过但不留）；两阶段（豆包并行逐篇笔记→三层撰写）；三道硬门（覆盖率、独立评审 LLM-as-Judge、反例回归）。
 - **v1.0.0 用户画像只放本地（第6轮）**：数据目录新增唯一本地画像配置 `profile/coach-profile.json`（`init` 建空白模板、`migrate-config` 补建、已存在绝不覆盖）；撰写日报/周报前先读它，缺失或空白按通用定位写并提示补全。`coach-profile --root R` 只报告路径与填写状态，不打印内容；该文件绝不进公开仓库（`.gitignore` 已加规则），仓库只放虚构示例 `examples/coach-profile-虚构示例.json`。
 
@@ -199,7 +200,7 @@ python -m unittest discover -s tests -v
 
 ```text
 .
-├── index.html                 # GitHub Pages 公开入口（v1.6.0）；无后端、无外部运行依赖
+├── index.html                 # GitHub Pages 公开入口（v1.7.0）；无后端、无外部运行依赖
 ├── 破万卷.html                # 初始介绍页原稿，保留作历史记录
 ├── po-wan-juan/               # 可安装的完整 Skill
 │   ├── SKILL.md               # 产品主路径：选择加入 → zip 投喂 → 去重 → 消化 → 日摘/记忆/档案

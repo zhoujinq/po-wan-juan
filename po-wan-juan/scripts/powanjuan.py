@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.7.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.7.1：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -165,6 +165,7 @@ def render_daily_run_card(
         template.replace("{{SKILL_DIR}}", filled_skill)
         .replace("{{DATA_ROOT}}", filled_root)
         .replace("{{DATE}}", filled_day)
+        .replace("{{VERSION}}", VERSION)
         .replace("\r\n", "\n")
     )
 

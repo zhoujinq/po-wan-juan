@@ -1,4 +1,4 @@
-﻿# 破万卷 v1.2.0 · 每日 22:00 投喂提醒（当前用户，无需管理员）
+﻿# 破万卷 v1.7.1 · 每日 22:00 投喂提醒（当前用户，无需管理员）
 # 安装/更新会把本脚本与执行卡模板复制到数据目录 runtime\，计划任务指向该副本。
 # 点确定后复制到剪贴板的是完整「今日执行卡」（不是两行短句），可供没有前后文的新对话使用。
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
@@ -23,7 +23,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
-$ScriptVersion = '1.7.0'
+$ScriptVersion = '1.7.1'
 $PlaceholderSkill = '<SKILL目录>'
 $PlaceholderRoot = '<数据目录>'
 $PlaceholderZip = '<请附上今天的微信聊天导出 zip>'
@@ -166,7 +166,8 @@ function Get-DailyRunCard {
     }
     # v1.5.2：执行卡不放 zip 路径（他先把 zip 路径单独发给 Agent，再粘贴执行卡）；
     # -Zip / -AutoZip 只为兼容旧调用保留，不再写进执行卡。
-    $card = $template.Replace('{{SKILL_DIR}}', $skillValue).Replace('{{DATA_ROOT}}', $rootValue).Replace('{{DATE}}', $day)
+    # v1.7.1：执行卡标题版本从 $ScriptVersion 渲染，发版时不会再停在旧版。
+    $card = $template.Replace('{{SKILL_DIR}}', $skillValue).Replace('{{DATA_ROOT}}', $rootValue).Replace('{{DATE}}', $day).Replace('{{VERSION}}', $ScriptVersion)
     return ($card.TrimEnd() + "`n")
 }
 

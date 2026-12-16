@@ -460,7 +460,7 @@ class JudgeTests(Fixture):
 class DocsAndCardTests(unittest.TestCase):
     def test_card_is_v16_and_keeps_v152_conventions(self):
         card = (SKILL / "references" / "daily-run-prompt.md").read_text(encoding="utf-8")
-        self.assertIn("v1.6", card)
+        self.assertIn("今日执行卡（v{{VERSION}}）", card)  # v1.7.1：标题版本由版本号渲染
         self.assertNotIn("小动作", card)
         self.assertNotIn("看出一件关于我自己的事", card)
         self.assertIn("上一条消息", card)

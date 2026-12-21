@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.7.1：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v1.9.1：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -28,9 +28,10 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.7.1"
+VERSION = "1.9.1"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
+DAILY_FLOOR = 350  # v1.9.1：摘要下限，350–400 字是筛选后的精华区间
 SKILL_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_BUDGET_SECONDS = 1800
 DEFAULT_ITEM_TIMEOUT = 90
@@ -1318,7 +1319,13 @@ def command_validate_daily(args: argparse.Namespace) -> int:
     count = len(re.sub(r"\s+", "", summary))
     too_long = count > args.limit
     empty = fmt == "new" and count == 0
+    floor = getattr(args, "floor", DAILY_FLOOR)
+    too_short = fmt == "new" and 0 < count < floor
     violations: list[dict] = []
+    if too_short:
+        violations.append({"rule": "summary_too_short",
+                           "hint": f"今日摘要只有 {count} 字，少于下限 {floor}：350–400 字是筛选后的精华区间，不够说明还没筛完。",
+                           "position": 0})
     if fmt == "new":
         # 摘要与收获查禁用语句（分类档案允许出现标题等档案信息）；只报规则名/提示/字符序号。
         layers = dv.parse_layers(body)
@@ -1352,10 +1359,12 @@ def command_validate_daily(args: argparse.Namespace) -> int:
         "v16_layers": v16,
         "count_non_whitespace": count,
         "limit": args.limit,
+        "floor": floor,
         "remaining": args.limit - count,
         "violations": violations,
         "strict": strict,
-        "rule": ("v1.6：「## 今日摘要」层非空白字符（含标点、不含标题）≤limit；今日收获 8–15 条合计≤1000字、每条有"
+        "rule": ("v1.9.1：「## 今日摘要」层非空白字符（含标点、不含标题）必须落在 350–400 之间（--floor/--limit 可调）；"
+                 "今日收获 8–15 条合计≤1000字、每条有"
                  "「对你」与末尾〔来源〕；分类档案六类＋读过但不留；--strict 另查禁用写法、反例回归、归因（画像 facts）、"
                  "覆盖率与逐篇笔记。violations 只给规则名、提示与字符序号，不回显原文。"),
     }
@@ -3276,9 +3285,10 @@ def record_judge(root: Path, day: date, verdict_text: str, judge_model: str, wri
     record = {"date": day.isoformat(), "time": datetime.now().isoformat(timespec="seconds"),
               "body_sha": dv.body_sha(body), "judge_model": judge_model, "writer_model": writer_model,
               "independent": independent, "pass": evaluation["pass"], "issues": evaluation["issues"],
-              "scores": evaluation.get("scores"), "flagged": evaluation.get("flagged"),
-              "skipped": evaluation.get("skipped"), "stated_verdict": evaluation.get("stated_verdict"),
-              "sentences": sentences, "verdict": verdict, "version": VERSION}
+              "scores": evaluation.get("scores"), "gates": evaluation.get("gates"),
+              "flagged": evaluation.get("flagged"), "skipped": evaluation.get("skipped"),
+              "stated_verdict": evaluation.get("stated_verdict"), "sentences": sentences,
+              "verdict": verdict, "version": VERSION}
     path = judge_file(root, day)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -3290,10 +3300,11 @@ def record_judge(root: Path, day: date, verdict_text: str, judge_model: str, wri
 
 
 def _judge_result(record: dict) -> dict:
+    verdict = record.get("verdict") if isinstance(record.get("verdict"), dict) else {}
     return {"ok": record["pass"], "pass": record["pass"], "judge_file": record.get("judge_file"),
             "judge_model": record["judge_model"], "writer_model": record["writer_model"],
-            "scores": record.get("scores"), "issues": record["issues"],
-            "comment": (record.get("verdict") or {}).get("comment") if isinstance(record.get("verdict"), dict) else None,
+            "scores": record.get("scores"), "gates": record.get("gates"), "issues": record["issues"],
+            "comment": verdict.get("comment"),
             "next": ("评审通过：跑 finish-daily。" if record["pass"] else
                      "评审不通过：按 issues 逐条改写正文（三层都要保持合格），再 validate-daily --strict 和 judge-run，直到通过；最多 3 轮。")}
 
@@ -3591,9 +3602,11 @@ def build_parser() -> argparse.ArgumentParser:
     week.add_argument("--root", help="可选数据目录，用于返回对应文件路径和时区")
     week.set_defaults(func=command_week)
 
-    validate = sub.add_parser("validate-daily", help="校验 v1.6 三层日报（摘要≤400字、收获8–15条≤1000字、分类档案）；--strict 加反例/覆盖率/笔记门控")
+    validate = sub.add_parser("validate-daily", help="校验 v1.6 三层日报（摘要 350–400 字、收获8–15条≤1000字、分类档案）；--strict 加反例/覆盖率/笔记门控")
     validate.add_argument("--file", required=True)
     validate.add_argument("--limit", type=int, default=DAILY_LIMIT)
+    validate.add_argument("--floor", type=int, default=DAILY_FLOOR,
+                          help="今日摘要字数下限（默认 350）；传 0 可关闭下限检查")
     validate.add_argument("--strict", action="store_true",
                           help="v1.6 硬性验收：三层结构、禁用写法、反例回归、归因、覆盖率与逐篇笔记")
     validate.add_argument("--profile", help="画像文件（文件不在 daily/ 下时用于归因校验）")

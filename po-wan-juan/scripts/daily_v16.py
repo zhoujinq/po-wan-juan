@@ -38,19 +38,23 @@ NOTE_CATEGORIES = CATEGORIES + (NOT_KEPT,)
 JUDGE_DIMENSIONS = {
     "logic": "逻辑：每一步推理是否成立，有没有断层、跳跃、强行拔高（把一件小事升华成人生道理）",
     "specific": "具体：是否只对他、只对今天的材料成立；换个人、换一天也成立的空话套话判不合格",
-    "attribution": "归因：有没有揣测他的情绪、动机、潜意识；归因是否与画像 facts 记录的事实一致",
+    "attribution": "归因：有没有揣测他的情绪、动机、潜意识；归因是否与画像 facts 记录的事实一致；有没有把引用（破折号之后/转发文章）当成他的原话",
     "faithful": "忠实：每条知识/判断能否在对应来源笔记里找到依据；有没有编造、夸大、张冠李戴",
+    "value": "质量增量：读完是否比看原文更有收获；有没有把当天材料消化成可复用的判断、框架或决策依据。复述、凑字数、正确废话、硬凑工作关联，判低分",
 }
 JUDGE_ISSUES = {
     "logic": "逻辑断层/强行拔高",
     "generic": "空话套话（换个人也成立）",
     "speculation": "揣测他的情绪或动机",
-    "misattribution": "归因错误（与画像事实不符）",
+    "misattribution": "归因错误（与画像事实不符，或把引用当本人原话）",
     "unfaithful": "与来源不符或编造",
-    "banned": "出现禁用写法",
+    "banned": "出现禁用写法/不分段/空泛建议",
     "restatement": "只描述不判断的复述（换个人也写得出来，一票否决）",
+    "low_value": "没有信息增量（复述、凑字数、正确废话）",
 }
 JUDGE_PASS_SCORE = 4
+JUDGE_GATES = ("has_insight", "reusable")
+JUDGE_GATE_QUOTES = {"has_insight": "insight_quote", "reusable": "reusable_quote"}
 
 BANNED_RULES = (
     ("banned_small_action", re.compile(r"小动作"),
@@ -500,25 +504,33 @@ JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
 ## 读者是谁（本机画像摘录，只用于判断「具体」和「归因」）
 {profile}
 
+## 唯一合格线（不分档）
+只有一条：**合格才交付，不合格不交付。** 把当天材料消化成以后还能复用的判断，不是复述。
+两条证据硬门，缺一即 FAIL：
+- has_insight：至少有一条真知灼见，是看完当天材料才写得出的判断/框架/决策依据，不是原文复述。必须把日报里最强的那句原样抄进 insight_quote；如果只能摘出复述或空话，has_insight 必须是 false。
+- reusable：至少有一条一个月后还用得上的判断/框架/决策规则。必须把日报里的原句原样抄进 reusable_quote；如果只是当日感想，reusable 必须是 false。
+
 ## 评分标准（rubric）
 逐句检查，每句给出 ok（true/false）和 issues（可多选，取值见下），并用一句话说明 why：
 - logic：逻辑断层、跳跃或强行拔高——例如从一件小事直接推出「底气」「人生」之类的大结论，中间没有推理。
   有依据的综合归纳（把几条材料和他的原话串成一个判断，每一环都能在来源笔记或他的原话里找到）不算 logic，也不算 unfaithful；不要因为「比原文多归纳了一步」就判过度。
 - generic：空话套话——换一个人、换一天也成立的句子（如「保持学习」「关注健康」「要有长期主义」）。
 - speculation：揣测他的情绪、动机、潜意识（如「你真正难受的也许是……」「你其实害怕……」），材料里他没说过的不算事实。
-- misattribution：归因与画像 facts 不符（例如把某种消耗归到画像明确说「不是原因」的事情上）。
+- misattribution：归因与画像 facts 不符（例如把某种消耗归到画像明确说「不是原因」的事情上），或把引用当成他的原话。
+  **引用规则**：微信里破折号之前才是他自己写的；破折号之后是引用（文章、书摘、别人的话）。转发的文章/截图/独立摘抄也不能写成「你说的」「你小时候」。
 - unfaithful：与来源笔记或他的原话不符、夸大或编造（每条收获末尾〔编号〕指向下方来源笔记；摘要和收获里引用的他的话，到下方「他自己的原话」里核对，找得到就不是编造）。替他编行动、计划或情绪才算编造；有依据的推断不算。
-- banned：出现「小动作」「今天最值得带走的」这类禁用写法，或刻意造作的练习（如故意不买本来要买的东西）、把认知重构写成损失框架（「哪个都不亏」而不是「选哪个都会赚」）。
+- banned：出现「小动作」「今天最值得带走的」这类禁用写法，或刻意造作的练习（如故意不买本来要买的东西）、把认知重构写成损失框架（「哪个都不亏」而不是「选哪个都会赚」）；「今日摘要」整段挤成一坨、没有分段；没有具体对象的空泛建议。
 - restatement（一票否决）：只描述、不判断的复述——把材料讲了什么、他记了什么原样报一遍，没回答「这对他意味着什么」，换一个人读同样的材料也写得出来。今日摘要第一句如果不是一句把外部材料和他自己的话串起来的判断，判 restatement；「外部材料一段、你自己的记录一段」的并列写法，整段每句都判 restatement。
+- low_value：没有信息增量——读完不比看原文多知道什么，或只是把原文压缩一遍、凑字数。
 
 ## 摘要正例与反例（校准尺子：正例的写法才算合格）
 {examples}
 
-另外给四个维度各打 1–5 分（5 最好）：
+另外给五个维度各打 1–5 分（5 最好）：
 {dimensions}
 
-判定：任何一句有 issue，或任何维度低于 {pass_score} 分，verdict 就是 "FAIL"，并在 problems 里逐条写出要改什么（具体到句子编号，写清怎么改）。
-全部句子都没问题且四个维度都 ≥{pass_score} 分才是 "PASS"。宁严勿松。
+判定：任何一句有 issue，或任一维度低于 {pass_score} 分，或 has_insight / reusable 不为 true，或引用证据不是待审句子原文，verdict 就是 "FAIL"，并在 problems 里逐条写出要改什么（具体到句子编号，写清怎么改）。
+全部句子都没问题、五个维度都 ≥{pass_score} 分、两条硬门都有原句证据，才是 "PASS"。不分档，不靠平均分放行；宁缺毋滥。
 
 ## 待审句子（必须对每个编号都给结论，一个都不能漏）
 {sentences}
@@ -526,13 +538,17 @@ JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
 ## 来源笔记（当天全部逐篇笔记，不只是今日收获引用的）
 {notes}
 
-## 他自己的原话（随笔原文：核对摘要和收获里引用的他的话）
+## 他自己的原话（随笔原文：核对摘要和收获里引用的他的话；破折号之前是他的话，之后是引用）
 {own_words}
 
 ## 输出格式（只输出这一个 JSON，不要任何其它文字）
 ```json
 {{"verdict": "PASS 或 FAIL",
-  "scores": {{"logic": 1-5, "specific": 1-5, "attribution": 1-5, "faithful": 1-5}},
+  "has_insight": true,
+  "insight_quote": "从待审句子里原样抄一句最强判断",
+  "reusable": true,
+  "reusable_quote": "从待审句子里原样抄一句可复用的判断",
+  "scores": {{"logic": 1-5, "specific": 1-5, "attribution": 1-5, "faithful": 1-5, "value": 1-5}},
   "sentences": [{{"sid": "S01", "ok": true, "issues": [], "why": "一句话"}}],
   "problems": ["S03：……怎么改"],
   "comment": "两三句总体评价"}}
@@ -612,20 +628,55 @@ def extract_json(text: str) -> dict | None:
     return None
 
 
+def _quote_key(text: str) -> str:
+    return re.sub(r"[^\w\u4e00-\u9fff]+", "", str(text or "")).lower()
+
+
+def _quote_in_sentences(quote: str, sentences: list[dict]) -> bool:
+    q = _quote_key(quote)
+    if len(q) < 8:
+        return False
+    for sentence in sentences:
+        t = _quote_key(sentence.get("text") or "")
+        if q in t or (t and t in q):
+            return True
+    return False
+
+
 def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
-    """不信任评审自报的 verdict：按逐句结论和分数在本地重新判定。"""
-    issues: list[str] = []
+    """不信任评审自报的 verdict：按逐句结论、分数和两条证据硬门在本地重新判定。"""
     if not isinstance(verdict, dict):
-        return {"pass": False, "issues": ["评审输出不是合法 JSON，按不通过处理（重跑评审）。"], "scores": {}}
+        return {"pass": False, "issues": ["评审输出不是合法 JSON，按不通过处理（重跑评审）。"],
+                "scores": {}, "gates": {}}
+    issues: list[str] = []
+    hard_fail = False
     scores = verdict.get("scores") if isinstance(verdict.get("scores"), dict) else {}
     for dim in JUDGE_DIMENSIONS:
         try:
             value = float(scores.get(dim))
         except (TypeError, ValueError):
             issues.append(f"缺维度分：{dim}")
+            hard_fail = True
             continue
         if value < JUDGE_PASS_SCORE:
             issues.append(f"维度 {dim} 只有 {value:g} 分（需 ≥{JUDGE_PASS_SCORE}）")
+            hard_fail = True
+    gates: dict[str, bool] = {}
+    for gate in JUDGE_GATES:
+        ok = verdict.get(gate) is True
+        gates[gate] = ok
+        label = "真知灼见" if gate == "has_insight" else "可复用资产"
+        if not ok:
+            issues.append(f"硬门未过：{gate} 不是 true（没有{label}）")
+            hard_fail = True
+        quote_key = JUDGE_GATE_QUOTES[gate]
+        quote = str(verdict.get(quote_key) or "").strip()
+        if not quote:
+            issues.append(f"硬门缺证据：{quote_key} 为空")
+            hard_fail = True
+        elif not _quote_in_sentences(quote, sentences):
+            issues.append(f"硬门证据不实：{quote_key} 不是待审句子原文")
+            hard_fail = True
     judged = {}
     for row in verdict.get("sentences") or []:
         if isinstance(row, dict) and row.get("sid"):
@@ -634,6 +685,7 @@ def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
     skipped = [sid for sid in expected if sid not in judged]
     if skipped:
         issues.append("评审漏审句子：" + "、".join(skipped))
+        hard_fail = True
     flagged = []
     for sid in expected:
         row = judged.get(sid)
@@ -644,13 +696,14 @@ def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
             flagged.append(sid)
             label = "/".join(JUDGE_ISSUES.get(t, t) for t in tags) or "评审判不合格"
             issues.append(f"{sid}：{label}——{str(row.get('why') or '').strip()}")
+            hard_fail = True
     for problem in verdict.get("problems") or []:
         if isinstance(problem, str) and problem.strip() and problem.strip() not in issues:
             issues.append("评审意见：" + problem.strip())
+            hard_fail = True
     stated = str(verdict.get("verdict") or "").upper()
-    hard_fail = bool(skipped or flagged) or any(i.startswith(("维度", "缺维度")) for i in issues)
     passed = stated == "PASS" and not hard_fail
     if stated != "PASS" and not hard_fail:
         issues.append("评审结论为 FAIL")
     return {"pass": passed, "issues": [] if passed else issues, "scores": scores,
-            "flagged": flagged, "skipped": skipped, "stated_verdict": stated}
+            "flagged": flagged, "skipped": skipped, "stated_verdict": stated, "gates": gates}

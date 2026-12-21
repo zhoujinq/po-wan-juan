@@ -393,6 +393,16 @@ class JudgeTests(Fixture):
         self.assertFalse(dv.evaluate_verdict(low, s)["pass"])
         self.assertFalse(dv.evaluate_verdict(None, s)["pass"])
         self.assertFalse(dv.evaluate_verdict(dict(good, verdict="FAIL"), s)["pass"])
+        no_insight = dict(good, has_insight=False)
+        result = dv.evaluate_verdict(no_insight, s)
+        self.assertFalse(result["pass"])
+        self.assertTrue(any("has_insight" in i for i in result["issues"]))
+        fake_quote = dict(good, insight_quote="这句根本不在日报里，不能作为证据")
+        result = dv.evaluate_verdict(fake_quote, s)
+        self.assertFalse(result["pass"])
+        self.assertTrue(any("证据不实" in i for i in result["issues"]))
+        with_problem = dict(good, problems=["S01：这句话还太空"])
+        self.assertFalse(dv.evaluate_verdict(with_problem, s)["pass"])
 
     def test_extract_json_from_fenced_reply(self):
         reply = "好的，评审如下：\n```json\n{\"verdict\": \"PASS\", \"scores\": {}}\n```\n以上。"

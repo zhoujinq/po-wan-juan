@@ -76,12 +76,15 @@ class ValidateNewFormatTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.file = Path(self.temp.name) / "daily.md"
 
-    def validate(self, text, limit=400):
+    def validate(self, text, limit=400, floor=None):
         self.file.write_text(text, encoding="utf-8")
         output = io.StringIO()
+        kwargs = dict(file=str(self.file), limit=limit)
+        if floor is not None:
+            # v1.9.1：--floor 可调；本类用例按需显式关闭下限，验证的是别的性质。
+            kwargs["floor"] = floor
         with contextlib.redirect_stdout(output):
-            code = powanjuan.command_validate_daily(
-                SimpleNamespace(file=str(self.file), limit=limit))
+            code = powanjuan.command_validate_daily(SimpleNamespace(**kwargs))
         return code, json.loads(output.getvalue())
 
     def test_new_format_body_exactly_400_passes(self):
@@ -98,8 +101,9 @@ class ValidateNewFormatTests(unittest.TestCase):
         self.assertEqual(result["count_non_whitespace"], 401)
 
     def test_new_format_nonbody_not_counted(self):
+        # 本例只验证「非正文不计入字数」：正文故意很短，用 --floor 0 关掉 v1.9.1 的 350 字下限。
         code, result = self.validate(NEW_FORMAT_TEMPLATE.format(
-            body="今天建议先看虚构文章。", nonbody="很长" * 500 + "\nhttps://example.com/a\n- 路径"))
+            body="今天建议先看虚构文章。", nonbody="很长" * 500 + "\nhttps://example.com/a\n- 路径"), floor=0)
         self.assertEqual(code, 0)
         self.assertTrue(result["ok"])
         self.assertLess(result["count_non_whitespace"], 30)

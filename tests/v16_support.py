@@ -7,7 +7,14 @@ from pathlib import Path
 CATEGORIES = ("课题", "点子", "新信息", "真知灼见", "时政热点", "技术突破")
 
 SUMMARY = ("先做小再做大有了可执行的定义：每一版只保留能被验收的部分。你下午砍掉导出报表、只留能验收的主流程，"
-           "就是把这条规则当天用上了。这落在你解决难题的主线上：先写成功标准，再决定做多少。")
+           "就是把这条规则当天用上了。这落在你解决难题的主线上：先写成功标准，再决定做多少。"
+           "你中午写下的那句话和今天读到的评测方法是同一个判断：没有验收标准的演示再好看也留不住人，"
+           "所以范围要按能不能验收来划，不按功能多少来划。明天开工前你要做的不是再补一个功能，"
+           "而是把主流程的验收标准写成一句能核对的话；写不出来，说明这块还没想清楚，先别加进来。"
+           "把它当成一条能反复用的规则，而不是今天的一时兴起：下次有人提新功能，先问这块怎么验收，"
+           "答不上来就先不进这一版。你读到的评测方法也印证了这一点：评测集要拿真实失败用例攒，"
+           "改一次提示词就跑一遍回归，不然修好一处、坏掉三处没人发现。"
+           "这两件事叠在一起，说明你现在缺的不是想法，而是把想法变成一句能核对的话。")
 
 
 def three_layer_body(ids, summary=SUMMARY, gains=8, not_kept=()):
@@ -70,7 +77,11 @@ def read_ok_ids(powanjuan, root: Path, day_text: str):
 
 
 def pass_verdict(sentences, comment="虚构评审：全部通过。"):
-    return json.dumps({"verdict": "PASS", "scores": {"logic": 5, "specific": 5, "attribution": 5, "faithful": 5},
+    quote = sentences[0]["text"] if sentences else "虚构判断句，必须来自日报。"
+    return json.dumps({"verdict": "PASS",
+                       "has_insight": True, "insight_quote": quote,
+                       "reusable": True, "reusable_quote": quote,
+                       "scores": {"logic": 5, "specific": 5, "attribution": 5, "faithful": 5, "value": 5},
                        "sentences": [{"sid": s["sid"], "ok": True, "issues": [], "why": "成立"} for s in sentences],
                        "problems": [], "comment": comment}, ensure_ascii=False)
 

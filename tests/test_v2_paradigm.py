@@ -404,5 +404,11 @@ class V2DocsAndPopupConsistencyTests(unittest.TestCase):
         self.assertIn("95%", std)
 
 
+    def test_ps1_scripts_keep_utf8_bom_for_windows_powershell(self):
+        for name in ("windows-reminder.ps1", "show-result.ps1"):
+            raw = (SKILL / "scripts" / name).read_bytes()
+            self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), f"{name} 必须带 UTF-8 BOM 以兼容 Windows PowerShell 5.1")
+
+
 if __name__ == "__main__":
     unittest.main()

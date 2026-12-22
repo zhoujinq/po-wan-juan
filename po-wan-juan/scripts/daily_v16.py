@@ -10,10 +10,24 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import re
 from datetime import date
 from pathlib import Path
+
+
+_SIBLING_CACHE: dict = {}
+
+
+def _load_v2_sibling(name: str):
+    if name not in _SIBLING_CACHE:
+        path = Path(__file__).resolve().parent / f"{name}.py"
+        spec = importlib.util.spec_from_file_location(f"pwj_v2_{name}", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _SIBLING_CACHE[name] = mod
+    return _SIBLING_CACHE[name]
 
 LAYER_SUMMARY = "今日摘要"
 LAYER_GAINS = "今日收获"
@@ -29,7 +43,7 @@ SOURCE_REF_RE = re.compile(r"〔\s*(\d{3}(?:\s*[、,，/]\s*\d{3})*)\s*〕")
 ITEM_LINE_RE = re.compile(r"^\s*(?:\d+\s*[.、)）]|[-*•])\s*")
 H2_RE = re.compile(r"^##\s+(.+?)\s*$")
 H3_RE = re.compile(r"^###\s+(.+?)\s*$")
-SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])")
+SENTENCE_SPLIT_RE = _load_v2_sibling("v2_judge").SENTENCE_SPLIT_RE
 
 # 阶段一：逐篇笔记字段（豆包工作 CLI 并行产出，按条目 ID 落盘 memory/notes/<日期>/<ID>.json）
 NOTE_FIELDS = ("id", "read", "gist", "points", "category", "keep", "use_for_you", "not_keep_reason")
@@ -362,7 +376,7 @@ def notes_dir(root: Path, day: date) -> Path:
     return Path(root) / "memory" / "notes" / day.isoformat()
 
 
-def validate_note(note: dict, sid: str | None = None) -> list[str]:
+def validate_note(note: dict, sid: str | None = None, extract: dict | None = None) -> list[str]:
     problems = []
     if not isinstance(note, dict):
         return ["不是 JSON 对象"]
@@ -378,12 +392,14 @@ def validate_note(note: dict, sid: str | None = None) -> list[str]:
             problems.append("不留但没写理由")
     if note.get("read") is False:
         problems.append("笔记自称没读全文")
+    problems.extend(_load_v2_sibling("v2_attribution").validate_note_attribution(note, extract))
     return problems
 
 
 def notes_status(root: Path, day: date, extracts: list[dict], read_ok_prefixes: tuple, pending_fn) -> dict:
     folder = notes_dir(root, day)
-    ok_ids = sorted(short_id(e.get("id")) for e in extracts if read_ok(e, read_ok_prefixes, pending_fn))
+    ok_entries = {short_id(e.get("id")): e for e in extracts if read_ok(e, read_ok_prefixes, pending_fn)}
+    ok_ids = sorted(ok_entries)
     missing, invalid = [], {}
     for sid in ok_ids:
         path = next(iter(sorted(folder.glob(f"*{sid}.json"))), None) if folder.is_dir() else None
@@ -395,7 +411,7 @@ def notes_status(root: Path, day: date, extracts: list[dict], read_ok_prefixes: 
         except (OSError, ValueError):
             invalid[sid] = ["JSON 解析失败"]
             continue
-        problems = validate_note(note, sid)
+        problems = validate_note(note, sid, extract=ok_entries.get(sid))
         if problems:
             invalid[sid] = problems
     return {"dir": str(folder), "expected": len(ok_ids), "missing": missing, "invalid": invalid,
@@ -431,6 +447,9 @@ status 是读取状态）。请逐条完整读完 text 和全部 images[].desc�
    - "keep": 有保留价值写 true；纯情绪图、广告、重复、空洞鸡汤写 false
    - "use_for_you": 一句话：对下面这位读者有什么用（对照他的主线）；没用就写「无」
    - "not_keep_reason": keep=false 时写一句具体理由（说明它讲了什么所以不留，证明读过）；keep=true 写空字符串
+   - "speaker_attribution": 归属标记，取 "self"（纯本人原话）/ "quote"（纯引用或转发摘录）/ "mixed"（破折号前本人原话 + 破折号后引用）/ "external"（外部文章/网页/视频）
+   - "own_words": 仅填用户本人破折号前写下的第一人称原话；没有写空字符串（绝不能把破折号后引用或转发文章塞进 own_words）
+   - "quoted_text": 破折号（—— / --）之后引用的他人观点、书摘或转发摘录；没有写空字符串。写 gist 和 points 时，破折号后内容必须显式标为引用，严禁写成用户本人的经历
 4. 不要改动或删除任何输入文件，不要访问网络，不要输出与任务无关的文件。
 5. 全部写完后，在回复里列出写好的文件名清单。
 
@@ -469,6 +488,12 @@ def notes_digest(root: Path, day: date) -> str:
         sid = short_id(note.get("id") or path.stem)
         lines.append(f"## 〔{sid}〕{note.get('title') or ''}｜{note.get('category')}｜keep={note.get('keep')}")
         lines.append(f"- 讲了什么：{note.get('gist')}")
+        if note.get("speaker_attribution"):
+            lines.append(f"- 归属：{note.get('speaker_attribution')}")
+        if note.get("own_words"):
+            lines.append(f"- 本人原话（破折号前）：{note.get('own_words')}")
+        if note.get("quoted_text"):
+            lines.append(f"- 引用内容（破折号后/非本人经历）：{note.get('quoted_text')}")
         for point in note.get("points") or []:
             lines.append(f"  - {point}")
         if note.get("use_for_you"):
@@ -597,8 +622,9 @@ DEFAULT_JUDGE_EXAMPLES = """正例（合格：第一句就是判断，外部材�
 
 
 def build_judge_prompt(body: str, profile: dict, notes_text: str, own_words: str = "",
-                       examples: str = "") -> tuple[str, list[dict]]:
+                       examples: str = "", prev_record: dict | None = None) -> tuple[str, list[dict]]:
     sentences = judge_sentences(body)
+    vj = _load_v2_sibling("v2_judge")
     prompt = JUDGE_PROMPT_TEMPLATE.format(
         profile=profile_digest(profile),
         dimensions="\n".join(f"- {k}：{v}" for k, v in JUDGE_DIMENSIONS.items()),
@@ -608,6 +634,15 @@ def build_judge_prompt(body: str, profile: dict, notes_text: str, own_words: str
         own_words=own_words or "（当天没有他自己的随笔）",
         examples=examples or DEFAULT_JUDGE_EXAMPLES,
     )
+    additions = [vj.GAINS_RUBRIC_ADDENDUM]
+    anti_flip = vj.build_anti_flip_section(prev_record, sentences)
+    if anti_flip:
+        additions.append(anti_flip)
+    marker = "## 待审句子（必须对每个编号都给结论，一个都不能漏）"
+    if marker in prompt:
+        prompt = prompt.replace(marker, "\n\n".join(additions) + "\n\n" + marker, 1)
+    else:
+        prompt = prompt + "\n\n" + "\n\n".join(additions)
     return prompt, sentences
 
 

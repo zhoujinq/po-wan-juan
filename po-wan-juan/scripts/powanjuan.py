@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v1.9.1：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡与输出校验工具。"""
+"""破万卷 v2.0.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡、候选稿升级与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -28,10 +28,10 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "1.9.1"
+VERSION = "2.0.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 400
-DAILY_FLOOR = 350  # v1.9.1：摘要下限，350–400 字是筛选后的精华区间
+DAILY_FLOOR = 350  # v2.0.0：摘要推荐字数下限（降为 advisories 软提示，不再一票否决）
 SKILL_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_BUDGET_SECONDS = 1800
 DEFAULT_ITEM_TIMEOUT = 90
@@ -1157,6 +1157,24 @@ def daily_v16():
     return _DAILY_V16["mod"]
 
 
+def v2_candidates():
+    if "v2_candidates" not in _DAILY_V16:
+        _DAILY_V16["v2_candidates"] = load_sibling("v2_candidates")
+    return _DAILY_V16["v2_candidates"]
+
+
+def v2_attribution():
+    if "v2_attribution" not in _DAILY_V16:
+        _DAILY_V16["v2_attribution"] = load_sibling("v2_attribution")
+    return _DAILY_V16["v2_attribution"]
+
+
+def v2_judge():
+    if "v2_judge" not in _DAILY_V16:
+        _DAILY_V16["v2_judge"] = load_sibling("v2_judge")
+    return _DAILY_V16["v2_judge"]
+
+
 _DAILY_V16: dict = {}
 
 
@@ -1200,17 +1218,17 @@ def judge_file(root: Path, day: date) -> Path:
 
 
 def judge_gate_violations(root: Path, day: date, body: str) -> list[dict]:
-    """独立评审门控：必须有对当前正文（sha256 一致）的评审记录且判定通过。"""
+    """独立评审门控：按 (day, body_sha) 优先读取独立评审记录，兼容旧 state/judge-<day>.json。"""
     dv = daily_v16()
-    path = judge_file(root, day)
-    if not path.is_file():
+    vc = v2_candidates()
+    sha = dv.body_sha(body)
+    record, path = vc.load_judge_record(root, day, sha)
+    if path is None:
         return [{"rule": "judge_missing", "position": 0,
                  "hint": "还没有独立评审：跑 judge-run（或 judge-prompt → 另一个模型评审 → judge-record），通过后再 finish-daily。"}]
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    if record is None:
         return [{"rule": "judge_missing", "position": 0, "hint": "评审记录损坏：重跑 judge-run。"}]
-    if record.get("body_sha") != dv.body_sha(body):
+    if record.get("body_sha") != sha:
         return [{"rule": "judge_stale", "position": 0,
                  "hint": "评审针对的是改写前的正文：正文改过就要重跑 judge-run。"}]
     if not record.get("pass"):
@@ -1312,20 +1330,35 @@ def command_validate_daily(args: argparse.Namespace) -> int:
     text = path.read_text(encoding="utf-8-sig")
     body, fmt = split_daily_body(text)
     dv = daily_v16()
-    located = daily_file_root_day(path)
+    vc = v2_candidates()
+    ctx = vc.resolve_daily_context(
+        path,
+        root=getattr(args, "root", None),
+        day_str=getattr(args, "date", None),
+    )
+    located = ctx["located"]
     v16 = fmt == "new" and dv.is_v16_body(body)
-    # v1.6：字数上限只管第一层「今日摘要」；收获/档案另有规则。
+    # v2.0.0：字数上限只管第一层「今日摘要」；摘要 350 字下限与「你」出现次数降为 advisories 软提示。
     summary = dv.parse_layers(body)[dv.LAYER_SUMMARY] if fmt == "new" else body
     count = len(re.sub(r"\s+", "", summary))
+    you_count = summary.count("你") if fmt == "new" else 0
     too_long = count > args.limit
     empty = fmt == "new" and count == 0
     floor = getattr(args, "floor", DAILY_FLOOR)
-    too_short = fmt == "new" and 0 < count < floor
     violations: list[dict] = []
-    if too_short:
-        violations.append({"rule": "summary_too_short",
-                           "hint": f"今日摘要只有 {count} 字，少于下限 {floor}：350–400 字是筛选后的精华区间，不够说明还没筛完。",
-                           "position": 0})
+    advisories: list[dict] = []
+    if fmt == "new" and floor > 0 and 0 < count < floor:
+        advisories.append({
+            "rule": "summary_below_recommended_floor",
+            "hint": f"今日摘要 {count} 字（参考区间 {floor}–{args.limit} 字）：字数下限仅为软提示，不必为凑字数硬塞并列罗列。",
+            "position": 0,
+        })
+    if fmt == "new" and count > 0 and (you_count < 7 or you_count > 15):
+        advisories.append({
+            "rule": "summary_you_count_advisory",
+            "hint": f"今日摘要里「你」出现 {you_count} 次（参考 7–15 次）：仅作对话感软提示，不作为硬门拦截。",
+            "position": 0,
+        })
     if fmt == "new":
         # 摘要与收获查禁用语句（分类档案允许出现标题等档案信息）；只报规则名/提示/字符序号。
         layers = dv.parse_layers(body)
@@ -1336,7 +1369,15 @@ def command_validate_daily(args: argparse.Namespace) -> int:
             if match:
                 violations.append({"rule": rule, "hint": hint, "position": match.start()})
     strict = bool(getattr(args, "strict", False))
+    body_only = bool(getattr(args, "body_only", False))
     extra: dict = {}
+    gates: dict[str, str] = {
+        "body": "passed" if not (too_long or empty or violations) else "failed",
+        "images": "skipped",
+        "coverage": "skipped",
+        "notes": "skipped",
+        "attribution": "skipped",
+    }
     if strict:
         profile_file = getattr(args, "profile", None)
         if profile_file:
@@ -1346,11 +1387,38 @@ def command_validate_daily(args: argparse.Namespace) -> int:
                 profile = {}
         else:
             profile = dv.load_profile(located[0]) if located else {}
-        violations.extend(strict_body_violations(body, fmt, daily_rest(text), profile))
-        if located:  # v1.4.0 看图门槛；v1.6 覆盖率＋逐篇笔记门控
-            violations.extend(image_view_violations(*located))
-            gate, extra = daily_gate_violations(located[0], located[1], body)
-            violations.extend(gate)
+
+        body_strict_v = strict_body_violations(body, fmt, daily_rest(text), profile)
+        violations.extend(body_strict_v)
+        gates["body"] = "passed" if not (too_long or empty or violations) else "failed"
+        if profile:
+            attr_v = dv.attribution_violations(body, profile)
+            gates["attribution"] = "passed" if not attr_v else "failed"
+
+        if ctx["error"] and not body_only:
+            violations.append({
+                "rule": "strict_context_missing",
+                "hint": ctx["error"],
+                "position": 0,
+            })
+            gates["images"] = "failed"
+            gates["coverage"] = "failed"
+            gates["notes"] = "failed"
+            if not profile:
+                gates["attribution"] = "failed"
+        elif located and not body_only:
+            img_v = image_view_violations(*located)
+            violations.extend(img_v)
+            gates["images"] = "passed" if not img_v else "failed"
+
+            gate_v, extra = daily_gate_violations(located[0], located[1], body)
+            cov_v = dv.coverage_violations(extra["coverage"])
+            note_v = dv.notes_violations(extra["notes"])
+            violations.extend(gate_v)
+            gates["coverage"] = "passed" if not cov_v else "failed"
+            gates["notes"] = "passed" if not note_v else "failed"
+            if not profile:
+                gates["attribution"] = "passed"
     ok = not (too_long or empty or violations)
     result = {
         "ok": ok,
@@ -1358,15 +1426,19 @@ def command_validate_daily(args: argparse.Namespace) -> int:
         "format": fmt,
         "v16_layers": v16,
         "count_non_whitespace": count,
+        "you_count": you_count,
         "limit": args.limit,
         "floor": floor,
         "remaining": args.limit - count,
         "violations": violations,
+        "advisories": advisories,
+        "gates": gates,
         "strict": strict,
-        "rule": ("v1.9.1：「## 今日摘要」层非空白字符（含标点、不含标题）必须落在 350–400 之间（--floor/--limit 可调）；"
-                 "今日收获 8–15 条合计≤1000字、每条有"
-                 "「对你」与末尾〔来源〕；分类档案六类＋读过但不留；--strict 另查禁用写法、反例回归、归因（画像 facts）、"
-                 "覆盖率与逐篇笔记。violations 只给规则名、提示与字符序号，不回显原文。"),
+        "is_candidate": ctx["is_candidate"],
+        "rule": ("v2.0.0：「## 今日摘要」≤400字（350字下限与「你」次数降为软提示 advisories）；"
+                 "今日收获 8–15 条合计≤1000字、每条有「对你」与末尾〔来源〕；分类档案六类＋读过但不留；"
+                 "--strict 严格门控（fail-closed：数据目录下候选稿或显式 --root/--date 定位不到抽取目录直接报错，"
+                 "绝不静默跳过看图、覆盖率、逐篇笔记与归因四道门）。"),
     }
     if extra:
         result["coverage"] = extra.get("coverage")
@@ -2972,26 +3044,25 @@ def image_view_violations(root: Path, day: date) -> list[dict]:
 
 
 def daily_file_root_day(path: Path) -> tuple[Path, date] | None:
-    """daily/<YYYY-MM-DD>.md → (数据根, 日期)；不符合目录约定时返回 None。"""
-    try:
-        day = date.fromisoformat(path.stem)
-    except ValueError:
-        return None
-    if path.parent.name != "daily":
-        return None
-    root = path.parent.parent
-    if not (root / "memory" / "extracts" / day.isoformat()).is_dir():
-        return None
-    return root, day
+    """daily/<YYYY-MM-DD>[...].md → (数据根, 日期)；支持正式版与同日重写候选稿。"""
+    return v2_candidates().resolve_daily_context(path)["located"]
 
 
 def command_finish_daily(args: argparse.Namespace) -> int:
-    """每天收尾唯一入口：硬性验收（--strict）→ 结果摘要 → 一次系统弹窗。
-    验收不通过：退出码 2，返回 violations（只给规则名/提示/序号），默认不写摘要、不弹窗。
-    加 --give-up 表示已改 3 轮仍不通过：同样不交付，但弹一次失败系统窗告诉卡在哪条规则。"""
+    """每天收尾唯一入口：先硬性验收（--strict + 独立评审），通过后再重算「今日材料」并出结果摘要/弹窗。
+    支持 --file 验收候选稿（如 2026-12-13-重写版.md），候选稿通过后绝不自动覆盖正式版，需显式 promote-daily。
+    验收不通过：退出码 2，绝不改动原文件。"""
     root = root_path(args.root)
-    day = parse_day(args.date, root)
-    daily_file = root / "daily" / f"{day.isoformat()}.md"
+    explicit_file = getattr(args, "file", None)
+    if explicit_file:
+        daily_file = Path(explicit_file).expanduser().resolve()
+        inferred_day = v2_candidates().parse_day_from_filename(daily_file)
+        day = parse_day(args.date, root) if args.date else (inferred_day or parse_day(None, root))
+    else:
+        day = parse_day(args.date, root)
+        daily_file = (root / "daily" / f"{day.isoformat()}.md").resolve()
+    official_file = (root / "daily" / f"{day.isoformat()}.md").resolve()
+    is_candidate = daily_file != official_file
     give_up = bool(getattr(args, "give_up", False))
     no_popup = bool(getattr(args, "no_popup", False))
 
@@ -3007,13 +3078,21 @@ def command_finish_daily(args: argparse.Namespace) -> int:
         return _reject({"ok": False, "stage": "validate",
                         "error": f"日报不存在：{daily_file}；先 run-daily 再撰写正文。"},
                        error=f"日报不存在：{daily_file}；先 run-daily 再撰写正文。")
-    # v1.4.0：「今日材料」按抽取状态重算（脚本定标签，防止手写误标）
-    refresh_daily_materials(root, day, final=True)
-    code, validation = call_captured(command_validate_daily, file=str(daily_file),
-                                     limit=args.limit, strict=True)
+
+    # v2.0.0：先校验（只读），通过后再写归档/刷新「今日材料」，绝不在门控失败时改写原文件。
+    code, validation = call_captured(
+        command_validate_daily,
+        file=str(daily_file),
+        limit=args.limit,
+        strict=True,
+        root=str(root),
+        date=day.isoformat(),
+    )
     if code != 0:
         return _reject({"ok": False, "stage": "validate", "version": VERSION, "daily": str(daily_file),
                         "violations": validation.get("violations", []),
+                        "advisories": validation.get("advisories", []),
+                        "gates": validation.get("gates"),
                         "count_non_whitespace": validation.get("count_non_whitespace"),
                         "next": "按 violations 的提示改写正文（对照 references/gold/ 与 coach-writing-standard.md），再重跑 finish-daily；通过前不得交付。"},
                        violations=validation.get("violations", []))
@@ -3023,8 +3102,27 @@ def command_finish_daily(args: argparse.Namespace) -> int:
                         "violations": judge_violations,
                         "next": "先过独立评审：judge-run（与撰写不同的模型），按 issues 改写后重跑，通过后再 finish-daily。"},
                        violations=judge_violations)
+
+    if is_candidate:
+        emit({
+            "ok": True,
+            "version": VERSION,
+            "date": day.isoformat(),
+            "daily": str(daily_file),
+            "is_candidate": True,
+            "gates": validation.get("gates"),
+            "advisories": validation.get("advisories", []),
+            "next": (
+                f"候选稿验收通过（原正式版未改动）。如需升级为 {day.isoformat()} 正式版并自动备份原正式版，运行："
+                f"python scripts/powanjuan.py promote-daily --root {root} --date {day.isoformat()} --file {daily_file}"
+            ),
+        })
+        return 0
+
+    # 正式版门控全过后，再重算分隔线后的「今日材料」（不动正文，不破坏 body_sha）
+    refresh_daily_materials(root, day, final=True)
     _, summary = call_captured(command_daily_summary, root=str(root), date=day.isoformat(),
-                               agent_seconds=args.agent_seconds, archive_dir=args.archive_dir)
+                               agent_seconds=getattr(args, "agent_seconds", None), archive_dir=getattr(args, "archive_dir", None))
     popup = {"method": "none", "shown": False, "message": result_message(summary)} if args.no_popup \
         else show_result_popup(summary, summary["summary_path"])
     emit({"ok": True, "version": VERSION, "date": day.isoformat(), "daily": str(daily_file),
@@ -3038,6 +3136,46 @@ def command_finish_daily(args: argparse.Namespace) -> int:
 
 # 派活脚本路径只放本机 config.json 的 v16.dispatch（或环境变量 PWJ_DOUBAO_DISPATCH），仓库里不写任何本机路径。
 DOUBAO_DISPATCH_DEFAULT = ""
+def command_promote_daily(args: argparse.Namespace) -> int:
+    """v2.0.0：将已通过 --strict 与独立评审的候选稿显式升级为当天正式版，升级前自动备份原正式版进 daily/archive/。"""
+    root = root_path(args.root)
+    candidate_file = Path(args.file).expanduser().resolve()
+    inferred_day = v2_candidates().parse_day_from_filename(candidate_file)
+    day = parse_day(args.date, root) if args.date else (inferred_day or parse_day(None, root))
+    if not candidate_file.is_file():
+        emit({"ok": False, "stage": "validate", "error": f"候选稿不存在：{candidate_file}"})
+        return 2
+
+    code, validation = call_captured(
+        command_validate_daily,
+        file=str(candidate_file),
+        limit=args.limit,
+        strict=True,
+        root=str(root),
+        date=day.isoformat(),
+    )
+    if code != 0:
+        emit({"ok": False, "stage": "validate", "version": VERSION, "daily": str(candidate_file),
+              "violations": validation.get("violations", []),
+              "gates": validation.get("gates"),
+              "error": "候选稿未通过 --strict 校验，禁止 promote 升级为正式版。"})
+        return 2
+
+    body, _ = split_daily_body(candidate_file.read_text(encoding="utf-8-sig"))
+    judge_violations = judge_gate_violations(root, day, body)
+    if judge_violations:
+        emit({"ok": False, "stage": "judge", "version": VERSION, "daily": str(candidate_file),
+              "violations": judge_violations,
+              "error": "候选稿未通过独立评审（judge），禁止 promote 升级为正式版。"})
+        return 2
+
+    sha = daily_v16().body_sha(body)
+    promoted = v2_candidates().promote_daily_candidate(root, day, candidate_file, sha)
+    refresh_daily_materials(root, day, final=True)
+    emit({"ok": True, "version": VERSION, "date": day.isoformat(), **promoted})
+    return 0
+
+
 JUDGE_DEFAULTS = {"dispatch": DOUBAO_DISPATCH_DEFAULT, "model": "", "writer_model": "", "effort": "max",
                   "timeout_sec": 1800, "notes_workers": 5}
 
@@ -3139,7 +3277,8 @@ def collect_notes(root: Path, day: date, sources: list[Path]) -> dict:
     target = dv.notes_dir(root, day)
     target.mkdir(parents=True, exist_ok=True)
     collected, rejected = [], {}
-    valid_ids = {e["id"] for e in load_day_extracts(root, day)}
+    day_extracts = load_day_extracts(root, day)
+    extract_by_id = {e["id"]: e for e in day_extracts}
     for source in sources:
         folder = source / "notes" if (source / "notes").is_dir() else source
         for path in sorted(folder.glob("*.json")):
@@ -3149,10 +3288,10 @@ def collect_notes(root: Path, day: date, sources: list[Path]) -> dict:
                 rejected[path.name] = ["JSON 解析失败"]
                 continue
             item_id = str(note.get("id") or path.stem) if isinstance(note, dict) else path.stem
-            if item_id not in valid_ids:
+            if item_id not in extract_by_id:
                 rejected[path.name] = ["条目 ID 不属于今天"]
                 continue
-            problems = dv.validate_note(note, dv.short_id(item_id))
+            problems = dv.validate_note(note, dv.short_id(item_id), extract=extract_by_id.get(item_id))
             if problems:
                 rejected[path.name] = problems
                 continue
@@ -3209,8 +3348,14 @@ def command_notes_run(args: argparse.Namespace, runner=None) -> int:
     return 0 if collected["status"]["ok"] else 2
 
 
-def _daily_body(root: Path, day: date) -> str:
-    path = root / "daily" / f"{day.isoformat()}.md"
+def _resolve_daily_file(root: Path, day: date, file_path: str | Path | None = None) -> tuple[Path, bool]:
+    official = (root / "daily" / f"{day.isoformat()}.md").resolve()
+    target = Path(file_path).expanduser().resolve() if file_path else official
+    return target, target != official
+
+
+def _daily_body(root: Path, day: date, file_path: str | Path | None = None) -> str:
+    path, _ = _resolve_daily_file(root, day, file_path)
     body, _fmt = split_daily_body(path.read_text(encoding="utf-8-sig"))
     return body
 
@@ -3240,10 +3385,14 @@ def judge_examples_text(root: Path) -> str:
         return ""
 
 
-def write_judge_prompt(root: Path, day: date, body: str | None = None) -> tuple[Path, list[dict], str]:
+def write_judge_prompt(root: Path, day: date, body: str | None = None,
+                       file_path: str | Path | None = None) -> tuple[Path, list[dict], str]:
     dv = daily_v16()
-    body = _daily_body(root, day) if body is None else body
-    # v1.7：评审看当天全部笔记，不只看今日收获引用到的（否则摘要里他的原话会被误判成编造）
+    vc = v2_candidates()
+    target_path, is_candidate = _resolve_daily_file(root, day, file_path)
+    body = _daily_body(root, day, target_path) if body is None else body
+    sha = dv.body_sha(body)
+    # v2.0.0：评审看当天全部笔记（含归属拆分字段）与上一轮结论（防跨轮翻案）
     notes_lines = []
     for path in sorted(dv.notes_dir(root, day).glob("*.json")):
         try:
@@ -3251,28 +3400,48 @@ def write_judge_prompt(root: Path, day: date, body: str | None = None) -> tuple[
         except (OSError, ValueError):
             continue
         sid = dv.short_id(note.get("id") or path.stem)
-        notes_lines.append(f"〔{sid}〕{note.get('title') or ''}：{note.get('gist')}｜要点：" + "；".join(note.get("points") or []))
-    prompt, sentences = dv.build_judge_prompt(body, dv.load_profile(root), "\n".join(notes_lines),
-                                              own_words_text(root, day), judge_examples_text(root))
-    path = root / "state" / f"judge-{day.isoformat()}-prompt.md"
+        extra_attr = ""
+        if note.get("quoted_text"):
+            extra_attr += f"｜引用（非本人经历）：{note.get('quoted_text')}"
+        notes_lines.append(
+            f"〔{sid}〕{note.get('title') or ''}：{note.get('gist')}｜要点："
+            + "；".join(note.get("points") or [])
+            + extra_attr
+        )
+    prev_record = vc.load_previous_judge_record(root, day, current_sha=sha)
+    prompt, sentences = dv.build_judge_prompt(
+        body,
+        dv.load_profile(root),
+        "\n".join(notes_lines),
+        own_words_text(root, day),
+        judge_examples_text(root),
+        prev_record=prev_record,
+    )
+    path = vc.judge_prompt_file(root, day, sha=sha, is_candidate=is_candidate)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(prompt, encoding="utf-8")
-    return path, sentences, dv.body_sha(body)
+    return path, sentences, sha
 
 
 def command_judge_prompt(args: argparse.Namespace) -> int:
     root = root_path(args.root)
-    day = parse_day(args.date, root)
-    path, sentences, sha = write_judge_prompt(root, day)
+    explicit_file = getattr(args, "file", None)
+    inferred_day = v2_candidates().parse_day_from_filename(Path(explicit_file)) if explicit_file else None
+    day = parse_day(args.date, root) if args.date else (inferred_day or parse_day(None, root))
+    path, sentences, sha = write_judge_prompt(root, day, file_path=explicit_file)
     emit({"ok": True, "prompt_file": str(path), "sentences": len(sentences), "body_sha": sha,
           "next": "让与作者不同的模型（judge-run 默认派豆包 CLI 的评审模型）按该文件评审，结果用 judge-record 记录。"})
     return 0
 
 
 def record_judge(root: Path, day: date, verdict_text: str, judge_model: str, writer_model: str,
-                 body: str | None = None) -> dict:
+                 body: str | None = None, file_path: str | Path | None = None) -> dict:
     dv = daily_v16()
-    body = _daily_body(root, day) if body is None else body
+    vc = v2_candidates()
+    vj = v2_judge()
+    target_path, is_candidate = _resolve_daily_file(root, day, file_path)
+    body = _daily_body(root, day, target_path) if body is None else body
+    sha = dv.body_sha(body)
     sentences = dv.judge_sentences(body)
     verdict = dv.extract_json(verdict_text)
     evaluation = dv.evaluate_verdict(verdict, sentences)
@@ -3281,48 +3450,72 @@ def record_judge(root: Path, day: date, verdict_text: str, judge_model: str, wri
         evaluation["pass"] = False
         evaluation["issues"] = ["评审模型必须与撰写模型不同（独立评审，不是自评）：" +
                                 f"judge={judge_model or '未填'} writer={writer_model or '未填'}"] + evaluation.get("issues", [])
+    history_before = vc.load_judge_history(root, day)
     history_path = root / "state" / f"judge-{day.isoformat()}-history.jsonl"
     record = {"date": day.isoformat(), "time": datetime.now().isoformat(timespec="seconds"),
-              "body_sha": dv.body_sha(body), "judge_model": judge_model, "writer_model": writer_model,
+              "body_sha": sha, "file": str(target_path), "is_candidate": is_candidate,
+              "judge_model": judge_model, "writer_model": writer_model,
               "independent": independent, "pass": evaluation["pass"], "issues": evaluation["issues"],
               "scores": evaluation.get("scores"), "gates": evaluation.get("gates"),
               "flagged": evaluation.get("flagged"), "skipped": evaluation.get("skipped"),
               "stated_verdict": evaluation.get("stated_verdict"), "sentences": sentences,
               "verdict": verdict, "version": VERSION}
-    path = judge_file(root, day)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    issue_cls = vj.classify_judge_issues(record)
+    budget = vj.round_budget_status(history_before, record)
+    record["issue_category"] = issue_cls["category"]
+    record["round_budget"] = budget
+
+    path = vc.save_judge_record(root, day, sha, record, is_candidate=is_candidate)
+    history_path.parent.mkdir(parents=True, exist_ok=True)
     with history_path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({k: record[k] for k in ("time", "body_sha", "judge_model", "pass", "issues", "scores")},
-                                ensure_ascii=False) + "\n")
+        handle.write(json.dumps(
+            {k: record[k] for k in ("time", "body_sha", "file", "is_candidate", "judge_model", "pass", "issues", "scores", "issue_category")},
+            ensure_ascii=False,
+        ) + "\n")
     record["judge_file"] = str(path)
     return record
 
 
 def _judge_result(record: dict) -> dict:
     verdict = record.get("verdict") if isinstance(record.get("verdict"), dict) else {}
+    budget = record.get("round_budget") if isinstance(record.get("round_budget"), dict) else {}
+    if record["pass"]:
+        next_hint = (
+            "候选稿评审通过：跑 finish-daily --file <候选稿> 验收，确认后跑 promote-daily 升级为正式版。"
+            if record.get("is_candidate")
+            else "评审通过：跑 finish-daily。"
+        )
+    else:
+        next_hint = budget.get("advice") or (
+            "评审不通过：按 issues 逐条改写正文（事实/归属错必须修完，纯措辞类限 3 轮），再 validate-daily --strict 和 judge-run。"
+        )
     return {"ok": record["pass"], "pass": record["pass"], "judge_file": record.get("judge_file"),
+            "body_sha": record.get("body_sha"), "is_candidate": bool(record.get("is_candidate")),
             "judge_model": record["judge_model"], "writer_model": record["writer_model"],
             "scores": record.get("scores"), "gates": record.get("gates"), "issues": record["issues"],
-            "comment": verdict.get("comment"),
-            "next": ("评审通过：跑 finish-daily。" if record["pass"] else
-                     "评审不通过：按 issues 逐条改写正文（三层都要保持合格），再 validate-daily --strict 和 judge-run，直到通过；最多 3 轮。")}
+            "issue_category": record.get("issue_category"), "round_budget": budget,
+            "comment": verdict.get("comment"), "next": next_hint}
 
 
 def command_judge_record(args: argparse.Namespace) -> int:
     root = root_path(args.root)
-    day = parse_day(args.date, root)
+    explicit_file = getattr(args, "file", None)
+    inferred_day = v2_candidates().parse_day_from_filename(Path(explicit_file)) if explicit_file else None
+    day = parse_day(args.date, root) if args.date else (inferred_day or parse_day(None, root))
     settings = v16_settings(root)
     text = Path(args.verdict_file).read_text(encoding="utf-8-sig")
     record = record_judge(root, day, text, args.judge_model or settings.get("model") or "",
-                          args.writer_model or settings.get("writer_model") or "")
+                          args.writer_model or settings.get("writer_model") or "",
+                          file_path=explicit_file)
     emit(_judge_result(record))
     return 0 if record["pass"] else 2
 
 
 def command_judge_run(args: argparse.Namespace, runner=None) -> int:
     root = root_path(args.root)
-    day = parse_day(args.date, root)
+    explicit_file = getattr(args, "file", None)
+    inferred_day = v2_candidates().parse_day_from_filename(Path(explicit_file)) if explicit_file else None
+    day = parse_day(args.date, root) if args.date else (inferred_day or parse_day(None, root))
     settings = v16_settings(root)
     judge_model = args.model or settings.get("model") or ""
     writer_model = args.writer_model or settings.get("writer_model") or ""
@@ -3330,11 +3523,11 @@ def command_judge_run(args: argparse.Namespace, runner=None) -> int:
         emit({"ok": False, "error": "独立评审要用与撰写不同的模型：用 --model 指定评审模型、--writer-model 写明撰写模型"
               "（或写进 config.json 的 v16.model / v16.writer_model）。"})
         return 2
-    prompt_file, sentences, sha = write_judge_prompt(root, day)
+    prompt_file, sentences, sha = write_judge_prompt(root, day, file_path=explicit_file)
     prompt = (f"你是独立评审。请完整阅读 {prompt_file} ，严格按其中的评分标准逐句评审，"
               "只输出文件末尾要求的那一个 JSON；不要修改、创建或删除任何文件。")
     run = doubao_dispatch(settings, f"破万卷评审{day.strftime('%m%d')}", "judge", prompt, model=judge_model, runner=runner)
-    record = record_judge(root, day, run.get("text") or "", judge_model, writer_model)
+    record = record_judge(root, day, run.get("text") or "", judge_model, writer_model, file_path=explicit_file)
     result = _judge_result(record)
     result["dispatch"] = {k: run.get(k) for k in ("ok", "workdir", "result_md", "exit_code")}
     emit(result)
@@ -3602,25 +3795,37 @@ def build_parser() -> argparse.ArgumentParser:
     week.add_argument("--root", help="可选数据目录，用于返回对应文件路径和时区")
     week.set_defaults(func=command_week)
 
-    validate = sub.add_parser("validate-daily", help="校验 v1.6 三层日报（摘要 350–400 字、收获8–15条≤1000字、分类档案）；--strict 加反例/覆盖率/笔记门控")
+    validate = sub.add_parser("validate-daily", help="校验 v2.0 三层日报（摘要≤400字、收获8–15条≤1000字、分类档案）；--strict 严格门控（fail-closed）")
     validate.add_argument("--file", required=True)
+    validate.add_argument("--root", help="显式数据目录（校验不在 daily/ 下的候选稿时传入）")
+    validate.add_argument("--date", help="显式日期 YYYY-MM-DD（默认从文件名提取）")
     validate.add_argument("--limit", type=int, default=DAILY_LIMIT)
     validate.add_argument("--floor", type=int, default=DAILY_FLOOR,
-                          help="今日摘要字数下限（默认 350）；传 0 可关闭下限检查")
+                          help="今日摘要推荐字数下限（默认 350，v2.0 降为软提示 advisories）；传 0 关闭提示")
     validate.add_argument("--strict", action="store_true",
-                          help="v1.6 硬性验收：三层结构、禁用写法、反例回归、归因、覆盖率与逐篇笔记")
-    validate.add_argument("--profile", help="画像文件（文件不在 daily/ 下时用于归因校验）")
+                          help="v2.0 硬性验收：三层结构、禁用写法、反例回归、归因、看图、覆盖率与逐篇笔记（定位不到数据根时 fail-closed）")
+    validate.add_argument("--body-only", action="store_true",
+                          help="仅做正文结构与反例校验，显式跳过数据目录四道门")
+    validate.add_argument("--profile", help="画像文件（独立正文校验时用于归因校验）")
     validate.set_defaults(func=command_validate_daily)
 
-    finish = sub.add_parser("finish-daily", help="v1.3.0 每日收尾：--strict 验收通过→结果摘要→一次系统弹窗（三选项）；--give-up 在 3 轮仍不过时弹失败窗")
+    finish = sub.add_parser("finish-daily", help="v2.0.0 每日收尾：先 --strict 与独立评审验收，通过后再刷新今日材料并出结果摘要/弹窗；支持 --file 验收候选稿")
     finish.add_argument("--root", required=True)
-    finish.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    finish.add_argument("--date", help="YYYY-MM-DD，默认按配置时区或 --file 文件名取当天")
+    finish.add_argument("--file", help="可选：指定候选稿路径（如 daily/2026-12-13-重写版.md），验收通过不自动覆盖正式版")
     finish.add_argument("--limit", type=int, default=DAILY_LIMIT)
     finish.add_argument("--agent-seconds", type=float, default=None, help="端到端耗时（秒），含阅读与撰写")
     finish.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir）")
     finish.add_argument("--no-popup", action="store_true", help="只验收与写摘要，不弹窗（测试/批处理）")
-    finish.add_argument("--give-up", action="store_true", help="已改 3 轮仍不通过：不交付，但弹系统窗告知卡在哪条规则")
+    finish.add_argument("--give-up", action="store_true", help="仍不通过：不交付，但弹系统窗告知卡在哪条规则")
     finish.set_defaults(func=command_finish_daily)
+
+    promote = sub.add_parser("promote-daily", help="v2.0.0 显式升级：将通过 --strict 与独立评审的候选稿升级为当天正式版，原正式版自动备份进 daily/archive/")
+    promote.add_argument("--root", required=True)
+    promote.add_argument("--date", help="YYYY-MM-DD，默认从 --file 文件名提取")
+    promote.add_argument("--file", required=True, help="待升级的候选稿路径（如 daily/2026-12-13-重写版.md）")
+    promote.add_argument("--limit", type=int, default=DAILY_LIMIT)
+    promote.set_defaults(func=command_promote_daily)
 
     np_ = sub.add_parser("notes-plan", help="v1.6 阶段一：把读到全文的条目分批，写每批的豆包读全文任务书")
     np_.add_argument("--root", required=True)
@@ -3649,22 +3854,25 @@ def build_parser() -> argparse.ArgumentParser:
     nk.add_argument("--date")
     nk.set_defaults(func=command_notes_check)
 
-    jp = sub.add_parser("judge-prompt", help="v1.6 生成独立评审提示词（逐句编号＋rubric＋来源笔记），落在 state/")
+    jp = sub.add_parser("judge-prompt", help="v2.0 生成独立评审提示词（支持 --file 候选稿，自动回传上一轮通过句防翻案）")
     jp.add_argument("--root", required=True)
     jp.add_argument("--date")
+    jp.add_argument("--file", help="可选：指定候选稿路径")
     jp.set_defaults(func=command_judge_prompt)
 
-    jr = sub.add_parser("judge-record", help="v1.6 记录评审模型的 JSON 结论，本地重算通过与否（不信任自报 verdict）")
+    jr = sub.add_parser("judge-record", help="v2.0 记录评审模型的 JSON 结论，按 (date, body_sha) 独立落盘")
     jr.add_argument("--root", required=True)
     jr.add_argument("--date")
+    jr.add_argument("--file", help="可选：指定候选稿路径")
     jr.add_argument("--verdict-file", required=True)
     jr.add_argument("--judge-model")
     jr.add_argument("--writer-model")
     jr.set_defaults(func=command_judge_record)
 
-    jn = sub.add_parser("judge-run", help="v1.6 派与撰写不同的豆包模型做独立评审并记录；不通过返回问题清单")
+    jn = sub.add_parser("judge-run", help="v2.0 派与撰写不同的豆包模型做独立评审并按 (date, body_sha) 独立记录")
     jn.add_argument("--root", required=True)
     jn.add_argument("--date")
+    jn.add_argument("--file", help="可选：指定候选稿路径")
     jn.add_argument("--model", help="评审模型（默认 config v16.model）")
     jn.add_argument("--writer-model", help="撰写模型（默认 config v16.writer_model）")
     jn.set_defaults(func=command_judge_run)

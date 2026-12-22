@@ -1,4 +1,4 @@
-﻿# 破万卷 v1.9.1 · 每日结果摘要弹窗
+# 破万卷 v2.0.0 · 每日结果摘要弹窗
 # 读 powanjuan.py daily-summary 写出的 state/summary-<date>.json：
 #   标题「破万卷·今日结果」；v1.7 正文严格分行：第 1 行端到端耗时；第 2 行分析资料总量与分项；其余每项一行。
 #   窗口文本用 CRLF 换行（WinForms TextBox 只认 \r\n，单独 \n 会挤成一行）。

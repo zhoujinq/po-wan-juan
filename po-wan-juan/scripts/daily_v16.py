@@ -35,7 +35,7 @@ LAYER_ARCHIVE = "分类档案"
 LAYERS = (LAYER_SUMMARY, LAYER_GAINS, LAYER_ARCHIVE)
 CATEGORIES = ("课题", "点子", "新信息", "真知灼见", "时政热点", "技术突破")
 NOT_KEPT = "读过但不留"
-SUMMARY_LIMIT = 400
+SUMMARY_LIMIT = 450  # v2.0.1：仅拦截极端超长（>450）；偏好 350–400 字作轻量软提示
 GAINS_MIN, GAINS_MAX, GAINS_LIMIT = 8, 15, 1000
 NOT_KEPT_REASON_MIN = 6
 

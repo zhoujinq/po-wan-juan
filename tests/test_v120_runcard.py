@@ -36,7 +36,7 @@ class RunCardTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         for must in ("## 每日流程", "run-daily", "pending-views", "record-view", "finish-daily", "--give-up",
                      "coach-writing-standard.md", "references/gold/", "coach-profile.json", "--force",
-                     "今日收获", "分类档案", "≤400 字", "不上传", "不伪装微信客户端", "zip 路径取自上一条消息", "--video"):
+                     "今日收获", "分类档案", "350–400 字", "不上传", "不伪装微信客户端", "zip 路径取自上一条消息", "--video"):
             self.assertIn(must, skill)
 
     def test_render_keeps_placeholders(self):

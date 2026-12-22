@@ -1,4 +1,4 @@
-﻿# 破万卷 v2.0.0 · 每日结果摘要弹窗
+﻿# 破万卷 v2.0.1 · 每日结果摘要弹窗
 # 读 powanjuan.py daily-summary 写出的 state/summary-<date>.json：
 #   标题「破万卷·今日结果」；v1.7 正文严格分行：第 1 行端到端耗时；第 2 行分析资料总量与分项；其余每项一行。
 #   窗口文本用 CRLF 换行（WinForms TextBox 只认 \r\n，单独 \n 会挤成一行）。
@@ -81,7 +81,7 @@ function Resolve-DisplayDailyPath($summary, [string]$dataRoot) {
 
 function Get-ResultMessage($summary, [string]$displayPath) {
     $lines = @()
-    $agent = $summary.agent_seconds
+    $agent = if ($null -ne $summary.agent_seconds) { $summary.agent_seconds } else { $summary.elapsed_seconds }
     if ($null -ne $agent) { $lines += "端到端耗时：$(Format-Duration ([double]$agent))" }
     else { $lines += '端到端耗时：未记录' }
     $lines += "分析资料 $($summary.messages_new) 条：文章 $($summary.articles) 篇｜图文 $($summary.image_text) 条｜视频 $($summary.videos) 个｜你给自己的随笔 $($summary.notes) 条｜贴图 $($summary.images) 张"
@@ -141,6 +141,7 @@ function Show-FailForm {
     $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
     $form.AcceptButton = $ok
     $form.Controls.Add($ok)
+    $form.Add_Shown({ $form.Activate(); $form.BringToFront() })
     [void]$form.ShowDialog()
     $form.Dispose()
 }
@@ -197,6 +198,7 @@ function Show-ResultForm {
     $form.CancelButton = $btnSkip
     $form.Controls.Add($btnSkip)
 
+    $form.Add_Shown({ $form.Activate(); $form.BringToFront() })
     $choice = $form.ShowDialog()
     $form.Dispose()
 

@@ -1,4 +1,4 @@
-﻿# 破万卷 v2.0.0 · 每日 22:00 投喂提醒（当前用户，无需管理员）
+﻿# 破万卷 v2.0.1 · 每日 22:00 投喂提醒（当前用户，无需管理员）
 # 安装/更新会把本脚本与执行卡模板复制到数据目录 runtime\，计划任务指向该副本。
 # 点确定后复制到剪贴板的是完整「今日执行卡」（不是两行短句），可供没有前后文的新对话使用。
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
@@ -23,7 +23,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
-$ScriptVersion = '2.0.0'
+$ScriptVersion = '2.0.1'
 $PlaceholderSkill = '<SKILL目录>'
 $PlaceholderRoot = '<数据目录>'
 $PlaceholderZip = '<请附上今天的微信聊天导出 zip>'

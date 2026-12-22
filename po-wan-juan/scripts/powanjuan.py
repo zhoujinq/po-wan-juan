@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import glob
 import contextlib
 import hashlib
+import html
 import importlib.util
 import io
 import json
@@ -28,10 +29,14 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 SCHEMA_VERSION = 1
-DAILY_LIMIT = 400
-DAILY_FLOOR = 350  # v2.0.0：摘要推荐字数下限（降为 advisories 软提示，不再一票否决）
+DAILY_LIMIT = 450  # v2.0.1：极端上限硬门（>450 拦截）；偏好区间 350–400 字仅作软提示
+DAILY_HARD_MIN = 300  # v2.0.1：极端下限硬门（<300 拦截）
+DAILY_RECOMMENDED_MIN = 350
+DAILY_RECOMMENDED_MAX = 400
+DAILY_FLOOR = 350  # v2.0.1：摘要偏好字数下限（300–349 仅软提示，<300 极端拦截；传 0 关闭下限校验）
+PURE_IMAGE_HTML_CHARS = 50  # v2.0.1：剥离 HTML 标签后纯文本少于此且含图，自动判待看图
 SKILL_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_BUDGET_SECONDS = 1800
 DEFAULT_ITEM_TIMEOUT = 90
@@ -1338,19 +1343,33 @@ def command_validate_daily(args: argparse.Namespace) -> int:
     )
     located = ctx["located"]
     v16 = fmt == "new" and dv.is_v16_body(body)
-    # v2.0.0：字数上限只管第一层「今日摘要」；摘要 350 字下限与「你」出现次数降为 advisories 软提示。
+    # v2.0.1：只防极端、不卡微差——<300 或 >limit（默认450）硬拦截；350–400 偏好区间与「你」次数仅作轻量软提示。
     summary = dv.parse_layers(body)[dv.LAYER_SUMMARY] if fmt == "new" else body
     count = len(re.sub(r"\s+", "", summary))
     you_count = summary.count("你") if fmt == "new" else 0
     too_long = count > args.limit
     empty = fmt == "new" and count == 0
     floor = getattr(args, "floor", DAILY_FLOOR)
+    hard_min = min(DAILY_HARD_MIN, floor) if floor > 0 else 0
+    too_short = fmt == "new" and hard_min > 0 and 0 < count < hard_min
     violations: list[dict] = []
     advisories: list[dict] = []
-    if fmt == "new" and floor > 0 and 0 < count < floor:
+    if too_short:
+        violations.append({
+            "rule": "summary_too_short",
+            "hint": f"今日摘要仅 {count} 字，低于极端下限 {hard_min} 字（偏好区间 {DAILY_RECOMMENDED_MIN}–{DAILY_RECOMMENDED_MAX} 字左右）。",
+            "position": 0,
+        })
+    elif fmt == "new" and floor > 0 and hard_min <= count < floor:
         advisories.append({
             "rule": "summary_below_recommended_floor",
-            "hint": f"今日摘要 {count} 字（参考区间 {floor}–{args.limit} 字）：字数下限仅为软提示，不必为凑字数硬塞并列罗列。",
+            "hint": f"今日摘要 {count} 字（偏好区间 {DAILY_RECOMMENDED_MIN}–{DAILY_RECOMMENDED_MAX} 字左右）：仅作轻量提示，不硬拦截。",
+            "position": 0,
+        })
+    if fmt == "new" and not too_long and count > DAILY_RECOMMENDED_MAX:
+        advisories.append({
+            "rule": "summary_above_recommended_range",
+            "hint": f"今日摘要 {count} 字（偏好区间 {DAILY_RECOMMENDED_MIN}–{DAILY_RECOMMENDED_MAX} 字左右）：仅作轻量提示，未超极端上限 {args.limit} 字。",
             "position": 0,
         })
     if fmt == "new" and count > 0 and (you_count < 7 or you_count > 15):
@@ -1435,7 +1454,7 @@ def command_validate_daily(args: argparse.Namespace) -> int:
         "gates": gates,
         "strict": strict,
         "is_candidate": ctx["is_candidate"],
-        "rule": ("v2.0.0：「## 今日摘要」≤400字（350字下限与「你」次数降为软提示 advisories）；"
+        "rule": ("v2.0.1：「## 今日摘要」偏好 350–400 字左右（仅极端 <300 或 >450 硬拦截，其余仅软提示 advisories）；"
                  "今日收获 8–15 条合计≤1000字、每条有「对你」与末尾〔来源〕；分类档案六类＋读过但不留；"
                  "--strict 严格门控（fail-closed：数据目录下候选稿或显式 --root/--date 定位不到抽取目录直接报错，"
                  "绝不静默跳过看图、覆盖率、逐篇笔记与归因四道门）。"),
@@ -1562,6 +1581,16 @@ MANUAL_PREFIX = "需人工"
 READ_OK_PREFIXES = ("全文已读", "用户原文", STATUS_IMAGE_VIEWED, STATUS_EXCERPT)
 NOT_UNREAD_PREFIXES = READ_OK_PREFIXES + (STATUS_DUPLICATE, MANUAL_PREFIX, STATUS_DELETED, STATUS_VIDEO_SKIPPED)
 SHORT_TEXT_CHARS = 200  # 正文少于此且有图：意思主要在图里，要逐张看
+
+
+def strip_html_plain_text(raw: str) -> str:
+    """剥离 HTML 标签与脚本/样式，返回纯文本（用于识别纯图 HTML 公众号文章）。"""
+    if not raw:
+        return ""
+    cleaned = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1>", " ", raw)
+    cleaned = re.sub(r"(?s)<[^>]+>", " ", cleaned)
+    cleaned = html.unescape(cleaned)
+    return re.sub(r"\s+", "", cleaned)
 MAX_IMAGES_PER_ITEM = 60
 IMAGE_DESC_MIN = 4
 IMAGE_DESC_PLACEHOLDER_RE = re.compile(r"^(?:未看|没看|略|无|图片|图|待看|todo|n/?a|-+|\.+)$", re.IGNORECASE)
@@ -1993,6 +2022,8 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                     "evidence": ["页面提示内容已删除/违规不可见"],
                     "limits": "原文已被删除或不可见，无人能读到；不算未读。"}
         text = parsed["text"].strip()
+        plain_text = strip_html_plain_text(text)
+        plain_text_len = len(plain_text)
         image_urls = parsed.get("content_images") or parsed.get("images") or []
         downloaded = {"files": [], "failed": [], "skipped_small": 0, "truncated": 0}
         downloader = getattr(fa, "download_images", None)
@@ -2006,13 +2037,19 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
                                     timeout=min(30, max(5, int(item_timeout / 3))), **extra)
         files = downloaded["files"]
         images = [{"index": f["index"], "file": f["file"], "url": f["url"], "desc": ""} for f in files]
-        image_first = carrier in IMAGE_TEXT_CARRIERS or parsed.get("picture_page") or len(text) < SHORT_TEXT_CHARS
+        pure_image_html = bool(image_urls) and plain_text_len < PURE_IMAGE_HTML_CHARS
+        image_first = (
+            carrier in IMAGE_TEXT_CARRIERS
+            or parsed.get("picture_page")
+            or plain_text_len < SHORT_TEXT_CHARS
+            or pure_image_html
+        )
         payload = {**base, "text": parsed["text"], "images": images,
                    "images_failed": len(downloaded["failed"]),
                    "images_skipped_small": downloaded["skipped_small"],
                    "images_truncated": downloaded["truncated"],
-                   "picture_page": bool(parsed.get("picture_page")),
-                   "evidence": [f"正文 {len(text)} 字；图 {len(image_urls)} 张，已下载 {len(files)} 张"
+                   "picture_page": bool(parsed.get("picture_page")) or pure_image_html,
+                   "evidence": [f"正文 {plain_text_len} 字；图 {len(image_urls)} 张，已下载 {len(files)} 张"
                                 f"（失败 {len(downloaded['failed'])}，过小跳过 {downloaded['skipped_small']}）；raw.html 已归档"]}
         if files:
             payload["image_review"] = "each" if image_first else "batch"
@@ -2024,7 +2061,7 @@ def extract_one_item(root: Path, day: date, item: dict, config: dict,
         if image_first and files:
             payload["status"] = STATUS_IMAGE_PENDING
             payload["limits"] = "意思主要在图里：须逐张看图并用 record-view 记画面描述（图里有字要抄出来）。"
-        elif text:
+        elif plain_text:
             payload["status"] = "全文已读（本机微信缓存）" if cache_used is not None else "全文已读"
             payload["limits"] = ("" if not files else
                                  "正文已读；配图已下载，须看一遍并用 record-view --batch 记一句整组画面说明。")
@@ -2322,7 +2359,10 @@ def command_run_daily(args: argparse.Namespace) -> int:
         except json.JSONDecodeError:
             pass
     run_state["runs"] = int(run_state.get("runs", 0)) + 1
-    run_state["started_at"] = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if not run_state.get("started_at"):
+        run_state["started_at"] = now_iso
+    run_state["last_started_at"] = now_iso
     run_state["budget_seconds"] = budget
     logger.log(f"run-daily 开始 date={day.isoformat()} budget={budget:.0f}s item_timeout={item_timeout:.0f}s 第{run_state['runs']}次运行"
                f" 视频模式={'解析' if video_parse else '默认不解析'}")
@@ -2687,12 +2727,18 @@ def command_daily_summary(args: argparse.Namespace) -> int:
             counts["notes"] += 1
 
     elapsed = None
+    recorded_e2e = None
     run_state_file = root / "state" / f"run-{day.isoformat()}.json"
     if run_state_file.exists():
         try:
-            elapsed = json.loads(run_state_file.read_text(encoding="utf-8")).get("last_elapsed_seconds")
+            rs = json.loads(run_state_file.read_text(encoding="utf-8"))
+            elapsed = rs.get("last_elapsed_seconds")
+            recorded_e2e = rs.get("elapsed_seconds")
         except (OSError, json.JSONDecodeError):
             pass
+    agent_secs = getattr(args, "agent_seconds", None)
+    if agent_secs is None and recorded_e2e is not None:
+        agent_secs = float(recorded_e2e)
 
     day_extracts = load_day_extracts(root, day)
     read_status = {
@@ -2710,7 +2756,9 @@ def command_daily_summary(args: argparse.Namespace) -> int:
         **read_status,
         "ok": True, "version": VERSION, "date": day.isoformat(),
         "elapsed_pipeline_seconds": elapsed,
-        "agent_seconds": getattr(args, "agent_seconds", None),
+        "agent_seconds": agent_secs,
+        "elapsed_seconds": agent_secs,
+        "elapsed_human": format_duration(agent_secs) if agent_secs is not None else None,
         "range_start": range_start, "range_end": range_end,
         "messages_new": messages_new, "messages_dup": messages_dup,
         "articles": counts["articles"], "image_text": counts["image_text"],
@@ -2740,9 +2788,67 @@ POPUP_TITLE = "破万卷·今日结果"
 
 
 def format_duration(seconds: float) -> str:
-    total = int(round(float(seconds)))
+    total = max(0, int(round(float(seconds))))
     minutes, rest = divmod(total, 60)
     return f"{minutes} 分 {rest} 秒" if minutes else f"{rest} 秒"
+
+
+def compute_end_to_end_elapsed(root: Path, day: date, now: datetime | None = None) -> tuple[float | None, str | None, str]:
+    """从 state/run-<日期>.json 的 started_at 到当前时刻计算端到端耗时。"""
+    now_dt = now or datetime.now(timezone.utc)
+    finished_iso = now_dt.isoformat()
+    run_state_file = root / "state" / f"run-{day.isoformat()}.json"
+    if not run_state_file.exists():
+        return None, None, finished_iso
+    try:
+        rs = json.loads(run_state_file.read_text(encoding="utf-8"))
+        raw_start = rs.get("started_at")
+        if not raw_start:
+            return None, None, finished_iso
+        started_dt = datetime.fromisoformat(str(raw_start))
+        if started_dt.tzinfo is None:
+            started_dt = started_dt.replace(tzinfo=timezone.utc)
+        elapsed = max(0.0, round((now_dt - started_dt).total_seconds(), 1))
+        return elapsed, format_duration(elapsed), finished_iso
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return None, None, finished_iso
+
+
+def record_finish_timing(root: Path, day: date, elapsed_seconds: float | None, finished_iso: str) -> dict:
+    """把端到端完成时间与耗时写回 state/run-<日期>.json（保留已有字段）。"""
+    run_state_file = root / "state" / f"run-{day.isoformat()}.json"
+    rs: dict = {"date": day.isoformat(), "items": {}, "runs": 0}
+    if run_state_file.exists():
+        try:
+            rs = json.loads(run_state_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
+    elapsed_human = format_duration(elapsed_seconds) if elapsed_seconds is not None else None
+    rs["finished_at"] = finished_iso
+    rs["updated_at"] = finished_iso
+    if elapsed_seconds is not None:
+        rs["elapsed_seconds"] = round(float(elapsed_seconds), 1)
+        rs["elapsed_human"] = elapsed_human
+    run_state_file.parent.mkdir(parents=True, exist_ok=True)
+    run_state_file.write_text(json.dumps(rs, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return rs
+
+
+def _spawn_windows_popup(engine: Path, script: Path, extra_args: list[str]) -> subprocess.Popen:
+    """拉起独立 WinForms 弹窗进程：关闭标准流管道并尝试脱离调用方 Job Object，避免 Shell 退出时弹窗被顺带回收。"""
+    cmd = [str(engine), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *extra_args]
+    base_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+    popen_kwargs = dict(
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+    )
+    try:
+        return subprocess.Popen(cmd, creationflags=base_flags | breakaway, **popen_kwargs)
+    except OSError:
+        return subprocess.Popen(cmd, creationflags=base_flags, **popen_kwargs)
 
 
 def display_daily_path(summary: dict, root: Path | None = None) -> str | None:
@@ -2764,7 +2870,7 @@ def display_daily_path(summary: dict, root: Path | None = None) -> str | None:
 def result_message(summary: dict, root: Path | None = None) -> str:
     """与 show-result.ps1 的 Get-ResultMessage 同一份文案。v1.7：第 1 行端到端耗时，第 2 行分析资料总量与分项，其余每项一行。"""
     lines = []
-    agent = summary.get("agent_seconds")
+    agent = summary.get("agent_seconds") if summary.get("agent_seconds") is not None else summary.get("elapsed_seconds")
     lines.append(f"端到端耗时：{format_duration(agent)}" if agent is not None else "端到端耗时：未记录")
     lines.append(
         f"分析资料 {summary.get('messages_new', 0)} 条：文章 {summary.get('articles', 0)} 篇｜"
@@ -2844,11 +2950,9 @@ def show_result_popup(summary: dict, summary_path: str) -> dict:
         if method == "windows":
             script = Path(__file__).resolve().parent / "show-result.ps1"
             engine = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-            # 只用 CREATE_NEW_PROCESS_GROUP。实测带 DETACHED_PROCESS 时，show-result.ps1 的 WinForms
-            # 宿主进程会在几秒内自行退出、窗口从不出现，而 Popen 不报错——旧版因此长期误报 shown=true。
-            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            proc = subprocess.Popen([str(engine), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-                                     "-SummaryPath", summary_path], creationflags=flags)
+            # v2.0.1：关闭父进程 stdin/stdout/stderr 管道 + CREATE_NO_WINDOW + 尝试 CREATE_BREAKAWAY_FROM_JOB，
+            # 避免 Agent/Shell 工具在命令结束时因管道未关或 Job 回收而顺带杀掉 WinForms 弹窗。
+            proc = _spawn_windows_popup(engine, script, ["-SummaryPath", summary_path])
             info["pid"] = proc.pid
             # 落地校验：窗口真的出现在桌面上才算 shown；否则退回 stdout，由 Agent 把文案转给用户
             deadline = time.time() + 12.0
@@ -2922,9 +3026,7 @@ def show_fail_popup(message: str) -> dict:
             engine = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
             fail_path = Path(os.environ.get("TEMP") or os.environ.get("TMP") or ".") / "powanjuan-fail-popup.txt"
             fail_path.write_text(message, encoding="utf-8")
-            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            subprocess.Popen([str(engine), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-                              "-FailPath", str(fail_path)], creationflags=flags)
+            _spawn_windows_popup(engine, script, ["-FailPath", str(fail_path)])
             info["shown"] = True
         elif method == "macos":
             esc = message.replace("\\", "\\\\").replace('"', '\\"')
@@ -3121,12 +3223,19 @@ def command_finish_daily(args: argparse.Namespace) -> int:
 
     # 正式版门控全过后，再重算分隔线后的「今日材料」（不动正文，不破坏 body_sha）
     refresh_daily_materials(root, day, final=True)
+    auto_elapsed, auto_human, finished_iso = compute_end_to_end_elapsed(root, day)
+    explicit_agent = getattr(args, "agent_seconds", None)
+    resolved_elapsed = float(explicit_agent) if explicit_agent is not None else auto_elapsed
+    elapsed_human = format_duration(resolved_elapsed) if resolved_elapsed is not None else auto_human
+    record_finish_timing(root, day, resolved_elapsed, finished_iso)
     _, summary = call_captured(command_daily_summary, root=str(root), date=day.isoformat(),
-                               agent_seconds=getattr(args, "agent_seconds", None), archive_dir=getattr(args, "archive_dir", None))
+                               agent_seconds=resolved_elapsed, archive_dir=getattr(args, "archive_dir", None))
     popup = {"method": "none", "shown": False, "message": result_message(summary)} if args.no_popup \
         else show_result_popup(summary, summary["summary_path"])
     emit({"ok": True, "version": VERSION, "date": day.isoformat(), "daily": str(daily_file),
           "count_non_whitespace": validation.get("count_non_whitespace"),
+          "elapsed_seconds": resolved_elapsed,
+          "elapsed_human": elapsed_human,
           "summary_path": summary["summary_path"], "popup": popup,
           "deliver": "对话里只简短告知完成情况和日报路径，不贴「今日摘要」「今日收获」原文（他自己打开 MD 看）；popup.method=stdout 时把 popup.message 一并贴出。"})
     return 0

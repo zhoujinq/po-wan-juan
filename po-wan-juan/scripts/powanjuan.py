@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v2.0.0：无第三方依赖的本地初始化、归档、去重、每日流水线、自检、执行卡、候选稿升级与输出校验工具。"""
+"""破万卷 v2.0.2：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 450  # v2.0.1：极端上限硬门（>450 拦截）；偏好区间 350–400 字仅作软提示
 DAILY_HARD_MIN = 300  # v2.0.1：极端下限硬门（<300 拦截）
@@ -1128,6 +1128,63 @@ DAILY_PLACEHOLDER_LAYERS = (
     + "### 读过但不留\n\n【待撰写】每条一句不留理由＋〔来源编号〕。"
 )
 
+EMPTY_DAY_MARK = "当天没有聊天记录，不做破万卷分析"
+
+
+def is_empty_day_daily(text: str) -> bool:
+    """识别空日占位日报：正文含固定声明，且不含【待撰写】。"""
+    if not text or DAILY_PLACEHOLDER_MARK in text:
+        return False
+    body, _fmt = split_daily_body(text)
+    return EMPTY_DAY_MARK in body
+
+
+def empty_day_daily(day: date) -> str:
+    """生成严格一日一档的空日日报正文（绝不合并多天）。"""
+    mark = EMPTY_DAY_MARK
+    return (
+        f"# 破万卷日报 {day.isoformat()}\n\n"
+        f"## 今日摘要\n\n{mark}\n\n"
+        f"## 今日收获\n\n{mark}\n\n"
+        f"## 分类档案\n\n{mark}\n"
+    )
+
+
+def write_empty_day_daily(root: Path, day: date, *, force: bool = False) -> dict:
+    """写入 daily/<YYYY-MM-DD>.md 空日占位；已存在且非 force 时不覆盖。"""
+    daily_dir = root / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    path = daily_dir / f"{day.isoformat()}.md"
+    if path.exists() and not force:
+        text = path.read_text(encoding="utf-8-sig")
+        return {
+            "ok": True,
+            "empty_day": is_empty_day_daily(text) or EMPTY_DAY_MARK in text,
+            "created": False,
+            "daily": str(path),
+            "date": day.isoformat(),
+        }
+    path.write_text(empty_day_daily(day), encoding="utf-8")
+    return {
+        "ok": True,
+        "empty_day": True,
+        "created": True,
+        "daily": str(path),
+        "date": day.isoformat(),
+        "version": VERSION,
+    }
+
+
+def command_ensure_empty_day(args: argparse.Namespace) -> int:
+    """无有效聊天记录的自然日：生成一日一档空日占位日报。"""
+    root = root_path(args.root)
+    day = parse_day(args.date, root)
+    result = write_empty_day_daily(root, day, force=bool(getattr(args, "force", False)))
+    emit(result)
+    return 0 if result.get("ok") else 1
+
+
+
 # 新格式正文禁用语句：命中即不合格（exit 2）。violations 只给规则名/提示/字符序号，
 # 绝不回显匹配到的原文。旧格式（无「## 今日摘要」）不查禁用语句；非正文部分不检查。
 FORBIDDEN_BODY_RULES = (
@@ -1288,14 +1345,17 @@ def writing_brief(root: Path | None = None, kind: str = "daily") -> dict:
 
 
 def daily_body_status(root: Path, day: date) -> str:
-    """日报正文状态：placeholder（缺失/空白/含占位标记）或 final（已撰写）。"""
+    """日报正文状态：empty_day / placeholder（缺失/空白/含占位标记）/ final（已撰写）。"""
     path = root / "daily" / f"{day.isoformat()}.md"
     if not path.is_file():
         return "placeholder"
     try:
-        body, _fmt = split_daily_body(path.read_text(encoding="utf-8-sig"))
+        text = path.read_text(encoding="utf-8-sig")
+        body, _fmt = split_daily_body(text)
     except OSError:
         return "placeholder"
+    if is_empty_day_daily(text):
+        return "empty_day"
     if not body.strip() or DAILY_PLACEHOLDER_MARK in body:
         return "placeholder"
     return "final"
@@ -1333,6 +1393,34 @@ def daily_rest(text: str) -> str:
 def command_validate_daily(args: argparse.Namespace) -> int:
     path = Path(args.file).expanduser().resolve()
     text = path.read_text(encoding="utf-8-sig")
+    if is_empty_day_daily(text):
+        result = {
+            "ok": True,
+            "empty_day": True,
+            "file": str(path),
+            "format": "new",
+            "v16_layers": True,
+            "count_non_whitespace": len(EMPTY_DAY_MARK),
+            "you_count": 0,
+            "limit": getattr(args, "limit", DAILY_LIMIT),
+            "floor": getattr(args, "floor", DAILY_FLOOR),
+            "remaining": getattr(args, "limit", DAILY_LIMIT),
+            "violations": [],
+            "advisories": [],
+            "gates": {
+                "body": "passed",
+                "images": "skipped",
+                "coverage": "skipped",
+                "notes": "skipped",
+                "attribution": "skipped",
+            },
+            "strict": bool(getattr(args, "strict", False)),
+            "is_candidate": False,
+            "rule": ("v2.0.2：空日占位——当天没有聊天记录时仍生成一日一档日报，"
+                     "正文写明「当天没有聊天记录，不做破万卷分析」；跳过笔记/看图/评审硬门。"),
+        }
+        emit(result)
+        return 0
     body, fmt = split_daily_body(text)
     dv = daily_v16()
     vc = v2_candidates()
@@ -1454,7 +1542,7 @@ def command_validate_daily(args: argparse.Namespace) -> int:
         "gates": gates,
         "strict": strict,
         "is_candidate": ctx["is_candidate"],
-        "rule": ("v2.0.1：「## 今日摘要」偏好 350–400 字左右（仅极端 <300 或 >450 硬拦截，其余仅软提示 advisories）；"
+        "rule": ("v2.0.2：「## 今日摘要」偏好 350–400 字左右（仅极端 <300 或 >450 硬拦截，其余仅软提示 advisories）；"
                  "今日收获 8–15 条合计≤1000字、每条有「对你」与末尾〔来源〕；分类档案六类＋读过但不留；"
                  "--strict 严格门控（fail-closed：数据目录下候选稿或显式 --root/--date 定位不到抽取目录直接报错，"
                  "绝不静默跳过看图、覆盖率、逐篇笔记与归因四道门）。"),
@@ -2401,10 +2489,23 @@ def command_run_daily(args: argparse.Namespace) -> int:
     items_file = root / "state" / f"items-{day.isoformat()}.jsonl"
     items = read_jsonl(items_file)
     if not items:
-        logger.log("步骤② 无条目：请先 ingest-zip 投喂。")
-        emit({"ok": False, "error": "当天没有条目清单，请先投喂 zip。", "log": str(logger.path)})
+        # v2.0.2：无有效聊天记录 → 自动空日占位（严格一日一档），不算失败。
+        logger.log("步骤② 无条目：按空日占位生成日报（当天没有聊天记录，不做破万卷分析）。")
+        empty = write_empty_day_daily(root, day)
+        daily_file = Path(empty["daily"])
+        emit({
+            "ok": True,
+            "empty_day": True,
+            "version": VERSION,
+            "date": day.isoformat(),
+            "daily": str(daily_file),
+            "daily_created": bool(empty.get("created")),
+            "items_total": 0,
+            "log": str(logger.path),
+            "message": EMPTY_DAY_MARK,
+        })
         logger.close()
-        return 1
+        return 0
 
     # ③ 去重（批内＋跨天）；自登记（first_id==自身）视为已处理过，进入续跑判定
     code, dedupe = call_captured(command_dedupe_items, file=str(items_file), root=str(root), commit=True)
@@ -3182,6 +3283,18 @@ def command_finish_daily(args: argparse.Namespace) -> int:
                        error=f"日报不存在：{daily_file}；先 run-daily 再撰写正文。")
 
     # v2.0.0：先校验（只读），通过后再写归档/刷新「今日材料」，绝不在门控失败时改写原文件。
+    daily_text = daily_file.read_text(encoding="utf-8-sig")
+    if is_empty_day_daily(daily_text):
+        emit({
+            "ok": True,
+            "empty_day": True,
+            "version": VERSION,
+            "date": day.isoformat(),
+            "daily": str(daily_file),
+            "message": EMPTY_DAY_MARK,
+            "deliver": "空日占位已就位：对话里只告知日期与路径，不贴日报原文。",
+        })
+        return 0
     code, validation = call_captured(
         command_validate_daily,
         file=str(daily_file),
@@ -3198,7 +3311,7 @@ def command_finish_daily(args: argparse.Namespace) -> int:
                         "count_non_whitespace": validation.get("count_non_whitespace"),
                         "next": "按 violations 的提示改写正文（对照 references/gold/ 与 coach-writing-standard.md），再重跑 finish-daily；通过前不得交付。"},
                        violations=validation.get("violations", []))
-    judge_violations = judge_gate_violations(root, day, split_daily_body(daily_file.read_text(encoding="utf-8-sig"))[0])
+    judge_violations = judge_gate_violations(root, day, split_daily_body(daily_text)[0])
     if judge_violations:
         return _reject({"ok": False, "stage": "judge", "version": VERSION, "daily": str(daily_file),
                         "violations": judge_violations,
@@ -4028,6 +4141,15 @@ def build_parser() -> argparse.ArgumentParser:
     coach = sub.add_parser("coach-profile", help="只报告本地画像 profile/coach-profile.json 的路径与填写状态（不打印内容）")
     coach.add_argument("--root", required=True)
     coach.set_defaults(func=command_coach_profile)
+
+    empty_day = sub.add_parser(
+        "ensure-empty-day",
+        help="v2.0.2：无有效聊天记录时生成一日一档空日占位日报（正文写明不做破万卷分析）",
+    )
+    empty_day.add_argument("--root", required=True)
+    empty_day.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    empty_day.add_argument("--force", action="store_true", help="覆盖已有同日日报")
+    empty_day.set_defaults(func=command_ensure_empty_day)
 
     status = sub.add_parser("status", help="检查当天文件、档案确认状态、上次运行与失败清单")
     status.add_argument("--root", required=True)

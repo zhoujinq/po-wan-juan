@@ -413,7 +413,7 @@ class JudgeV2Tests(unittest.TestCase):
 
 class V201TimingPopupAndPureImageTests(unittest.TestCase):
     def test_end_to_end_elapsed_auto_recorded_in_run_state_and_finish_daily(self):
-        with tempfile.TemporaryDirectory(prefix="pwj-v201-time-") as td:
+        with tempfile.TemporaryDirectory(prefix="pwj-v202-time-") as td:
             root = Path(td) / "data"
             seed_day(root)
             from datetime import datetime, timedelta, timezone
@@ -453,7 +453,7 @@ class V201TimingPopupAndPureImageTests(unittest.TestCase):
 
     def test_pure_image_html_article_auto_marked_pending_view(self):
         self.assertEqual(powanjuan.strip_html_plain_text("<section><img src=\"a.jpg\"/></section>"), "")
-        with tempfile.TemporaryDirectory(prefix="pwj-v201-imghtml-") as td:
+        with tempfile.TemporaryDirectory(prefix="pwj-v202-imghtml-") as td:
             root = Path(td) / "data"
             img_file = root / "memory" / "evidence" / DAY / "20261222-084" / "images" / "01.jpg"
             img_file.parent.mkdir(parents=True)
@@ -503,18 +503,18 @@ class V201TimingPopupAndPureImageTests(unittest.TestCase):
 
 
 class V2DocsAndPopupConsistencyTests(unittest.TestCase):
-    def test_run_card_and_docs_aligned_to_v201(self):
+    def test_run_card_and_docs_aligned_to_v202(self):
         card = powanjuan.render_daily_run_card(day=DAY_OBJ)
-        self.assertIn("# 破万卷 · 今日执行卡（v2.0.1）", card)
+        self.assertIn("# 破万卷 · 今日执行卡（v2.0.2）", card)
         self.assertIn("控制在 350–400 字左右", card)
         self.assertIn("严禁凭空替我派任务", card)
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.0.1", skill)
+        self.assertIn("v2.0.2", skill)
         self.assertIn("validate-daily --file", skill)
         self.assertIn("promote-daily", skill)
         self.assertIn("95%", skill)
         std = (SKILL / "references" / "coach-writing-standard.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.0.1", std)
+        self.assertIn("v2.0.2", std)
         self.assertIn("95%", std)
 
 

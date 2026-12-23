@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """破万卷按天覆盖审计（只读）。
 
-检查三件事是否按天接上：
+检查按天是否接上（v2.0.2）：
 1) 微信聊天记录是否已入档（archive_dir/聊天记录/*.txt）
 2) 已入档的消息是否已进入某天的 items-<date>.jsonl（抽取）
-3) 有抽取的日期是否有日报（daily/<date>.md；允许内容并入后一天的日报）
+3) 有抽取的日期是否有同日日报（daily/<date>.md；严格一日一档，不合并多天）
+4) 无聊天记录的自然日是否已有空日占位日报
 
 同时扫描 WeChatBridge 的 Ready 收件箱，提示尚未入档的 zip。
-不修改任何文件。退出码 0 = 没有发现缺口；1 = 有缺口。
+默认只读；加 --fill-empty-days 时可为「无聊天记录」缺日报的自然日写入空日占位。
+退出码 0 = 没有发现缺口；1 = 有缺口。
 """
 from __future__ import annotations
 
@@ -178,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--from", dest="start", help="起始日期 YYYY-MM-DD（默认取最早有记录的一天）")
     parser.add_argument("--to", dest="end", help="结束日期 YYYY-MM-DD（默认今天）")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
+    parser.add_argument("--fill-empty-days", action="store_true",
+                        help="v2.0.2：对无聊天记录且缺日报的自然日写入空日占位（会写 daily/）")
     args = parser.parse_args(argv)
 
     root = Path(args.root).expanduser().resolve()
@@ -214,6 +218,22 @@ def main(argv: list[str] | None = None) -> int:
         status = []
         if chat_n == 0 and not has_items and not same_day_daily:
             status.append("无聊天记录")
+            if getattr(args, "fill_empty_days", False):
+                try:
+                    import importlib.util
+                    pwj_path = Path(__file__).resolve().parent / "powanjuan.py"
+                    spec = importlib.util.spec_from_file_location("pwj_empty", pwj_path)
+                    mod = importlib.util.module_from_spec(spec)
+                    assert spec.loader is not None
+                    spec.loader.exec_module(mod)
+                    mod.write_empty_day_daily(root, cursor)
+                    status.append("空日占位")
+                except Exception as exc:  # noqa: BLE001
+                    status.append("缺空日占位")
+                    missing.append({"date": key, "reason": f"写入空日占位失败：{exc}", "chat_messages": 0})
+            else:
+                status.append("缺空日占位")
+                missing.append({"date": key, "reason": "无聊天记录且缺少空日占位日报", "chat_messages": 0})
         if chat_n > 0 and not has_day_backup(root, cursor):
             status.append("缺按天备份")
             missing.append({"date": key, "reason": "有聊天归档，但 inbox 没有当天备份", "chat_messages": chat_n})
@@ -224,7 +244,12 @@ def main(argv: list[str] | None = None) -> int:
             status.append("缺日报")
             missing.append({"date": key, "reason": "有抽取但没有对应日报", "source_files": source_files})
         elif has_items and not same_day_daily and later_daily:
-            status.append("内容并入 " + "、".join(d.isoformat() for d in later_daily) + " 日报")
+            status.append("违规合并到 " + "、".join(d.isoformat() for d in later_daily) + "（须一日一档）")
+            missing.append({
+                "date": key,
+                "reason": "有抽取但无同日日报（内容被并入其他日，v2.0.2 禁止）",
+                "source_files": source_files,
+            })
         if not status:
             status.append("完整")
         if key in unarchived_days:

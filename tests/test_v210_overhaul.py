@@ -162,12 +162,20 @@ class V210JudgeGateTests(unittest.TestCase):
         self.assertTrue(res_ok["pass"], res_ok["issues"])
 
     def test_p02_blocks_judge_rewrite_leak_and_marks_judge_invalid(self):
-        # 12-23 第一轮同款替写句（problems / comment / sentences[].why）
-        bad_prob = dict(self.good, problems=["S01：删掉查不到的时间关系。改成『你 15:04 写下这条边界』"])
-        res_p = dv.evaluate_verdict(bad_prob, self.sentences)
-        self.assertFalse(res_p["pass"])
-        self.assertTrue(res_p["judge_invalid"])
-        self.assertTrue(any("评审无效" in i for i in res_p["issues"]), res_p["issues"])
+        import v2_judge as vj
+        # 12-23 第一轮 5 种替写结构的匿名同构版（真实私人口径不进仓库）
+        anon_five = [
+            "S05：删掉查不到的时间关系。改成「你下午写下『边界要自己定』，这是你自己的分类标准」",
+            "S14：把传闻和事实分开。改成「某厂在招交叉岗，流出信息称顶尖年薪到千万」",
+            "S17：补上衔接或换落点。要么写成「你搭工具链时编码已经能交给模型，卡点变成把需求说清」",
+            "S19：去掉派任务口吻，改成判断句：「这套做法和你自己搭的工具链是同一路子：记忆落成纯文本」",
+            "S25：接到实际处境再写，例如「你清单里『每次都是我先认错』正卡在第二步：一次只谈一件事」",
+        ]
+        for text in anon_five:
+            self.assertTrue(vj.find_judge_rewrite_leak({"problems": [text]}), text)
+            res = dv.evaluate_verdict(dict(self.good, problems=[text]), self.sentences)
+            self.assertFalse(res["pass"], text)
+            self.assertTrue(res["judge_invalid"], text)
 
         bad_comment = dict(self.good, comment="整体不错，首句建议改为：「先写验收标准再定范围。」")
         res_c = dv.evaluate_verdict(bad_comment, self.sentences)
@@ -180,13 +188,19 @@ class V210JudgeGateTests(unittest.TestCase):
         self.assertFalse(res_w["pass"])
         self.assertTrue(res_w["judge_invalid"])
 
-        # 正常指出缺陷 + 引用原稿句子 + 复审确认「已改为『……』」（非替写）均不得误伤
+        # 正常指出缺陷 + 复审确认语不得误伤
         legit = json.loads(json.dumps(self.good))
         legit["comment"] = "S01「先做小再做大有了可执行的定义」成立，若后续微调请朝具体后果方向深化，不偏离主线。"
         legit["sentences"][0]["why"] = "已改为「流出信息称」，不再写成既成事实，与来源一致。"
         res_legit = dv.evaluate_verdict(legit, self.sentences)
         self.assertTrue(res_legit["pass"], res_legit["issues"])
         self.assertFalse(res_legit["judge_invalid"])
+
+        for past in (
+            "作者已把传闻改成『流出信息称』，归属正确。",
+            "他把计划改成『十一点前定两个闹钟』，这是他的决定，转述即可。",
+        ):
+            self.assertFalse(vj.find_judge_rewrite_leak({"problems": [past]}), past)
 
     def test_judge_prompt_contains_v210_gates_and_no_contradiction(self):
         prompt, _ = dv.build_judge_prompt(self.body, {}, "虚构笔记", "虚构原话")
@@ -251,6 +265,8 @@ class V210LeanAndSyncTests(unittest.TestCase):
         self.assertIn("思考强度 max", skill)
         self.assertNotIn("对齐", skill)
         self.assertNotIn("对齐", std)
+        self.assertNotIn("落地", skill)
+        self.assertNotIn("落地", std)
         self.assertIn("他为什么转这条", std)
         self.assertLess(len(skill.splitlines()), 80)
         self.assertLess(len(std.splitlines()), 75)
@@ -272,6 +288,120 @@ class V210LeanAndSyncTests(unittest.TestCase):
         self.assertIn("同行朋友", card)
         self.assertIn("候选判断", card)
         self.assertIn("不替写改句", card)
+
+
+
+class V210R3HardeningTests(unittest.TestCase):
+    """v2.1.0-r3：自然段口径、敷衍硬化、反替写 5 型、judge_invalid 不占轮次。"""
+
+    def setUp(self):
+        self.body = v16_support.three_layer_body(["001"])
+        self.sentences = dv.judge_sentences(self.body)
+        self.good = json.loads(v16_support.pass_verdict(self.sentences))
+
+    def test_natural_paragraph_count_blank_line_not_line_break(self):
+        # 三行无空行 = 1 个自然段（12-17 同款）
+        one_para = "第一行判断。\n第二行承接。\n第三行收口。"
+        body1 = v16_support.three_layer_body(["001"], summary=one_para)
+        s1 = dv.judge_sentences(body1)
+        self.assertEqual(dv._expected_summary_paragraph_count(s1, body=body1), 1)
+        self.assertEqual(sorted({s["paragraph"] for s in s1 if s.get("layer") == "今日摘要"}), [1])
+
+        # 空行分隔 = 3 自然段
+        three = "第一段判断。\n\n第二段印证。\n\n第三段收口。"
+        body3 = v16_support.three_layer_body(["001"], summary=three)
+        s3 = dv.judge_sentences(body3)
+        self.assertEqual(dv._expected_summary_paragraph_count(s3, body=body3), 3)
+
+        # 标题行 / 作者行不计入
+        dirty = "# 破万卷日报\n\n> 作者：豆包\n\n第一段。\n\n第二段。"
+        # parse_layers 会把脏前缀留在摘要时也要排除
+        paras = dv.summary_natural_paragraphs(dirty)
+        self.assertEqual(len(paras), 2)
+
+    def test_insight_quote_first_para_advisory_uses_natural_para(self):
+        three = (
+            "第一段先亮出今天的取舍判断：每一版只留能验收的部分。\n\n"
+            "第二段用下午的决定印证。\n\n"
+            "第三段落在副线。"
+        )
+        body = v16_support.three_layer_body(["001"], summary=three)
+        sents = dv.judge_sentences(body)
+        v = json.loads(v16_support.pass_verdict(sents))
+        p1 = next(s for s in sents if s.get("paragraph") == 1)
+        v["insight_quote"] = p1["text"]
+        v["reusable_quote"] = p1["text"]
+        res = dv.evaluate_verdict(v, sents, body=body)
+        self.assertTrue(res["pass"], res["issues"])
+        self.assertFalse(any("insight_quote 未落在" in a for a in res.get("advisories", [])))
+
+    def test_filler_rejects_repetition_and_empty_shells(self):
+        for bad in (
+            "无无无无无无无无",
+            "略略略略",
+            "哈哈哈哈",
+            "比原话多说了一些东西",
+            "总结了今天的内容",
+            "没有新增内容，没有新增",
+            "有一定启发",
+        ):
+            bad_v = dict(self.good, insight_delta=bad)
+            res = dv.evaluate_verdict(bad_v, self.sentences, body=self.body)
+            self.assertFalse(res["pass"], bad)
+            self.assertTrue(any("insight_delta" in i for i in res["issues"]), res["issues"])
+
+        for bad in ("略略略略", "哈哈哈哈"):
+            bad_v = dict(self.good, mainline=bad)
+            res = dv.evaluate_verdict(bad_v, self.sentences, body=self.body)
+            self.assertFalse(res["pass"], bad)
+
+    def test_anon_five_rewrite_patterns_and_past_tense_ok(self):
+        import v2_judge as vj
+        anon_five = [
+            "S05：删掉查不到的时间关系。改成「你下午写下『边界要自己定』，这是你自己的分类标准」",
+            "S14：把传闻和事实分开。改成「某厂在招交叉岗，流出信息称顶尖年薪到千万」",
+            "S17：补上衔接或换落点。要么写成「你搭工具链时编码已经能交给模型，卡点变成把需求说清」",
+            "S19：去掉派任务口吻，改成判断句：「这套做法和你自己搭的工具链是同一路子：记忆落成纯文本」",
+            "S25：接到实际处境再写，例如「你清单里『每次都是我先认错』正卡在第二步：一次只谈一件事」",
+        ]
+        for text in anon_five:
+            self.assertTrue(vj.find_judge_rewrite_leak({"problems": [text]}), text)
+
+        for past in (
+            "作者已把传闻改成『流出信息称』，归属正确。",
+            "他把计划改成『十一点前定两个闹钟』，这是他的决定，转述即可。",
+            "已改为「流出信息称」，不再写成既成事实。",
+            "原文已写成『流出信息称』，归属正确。",
+        ):
+            self.assertFalse(vj.find_judge_rewrite_leak({"problems": [past]}), past)
+
+    def test_judge_invalid_does_not_burn_style_round_budget(self):
+        import v2_judge as vj
+        history = [
+            {"pass": False, "judge_invalid": True, "issue_category": "style_only", "time": f"t{i}"}
+            for i in range(4)
+        ]
+        current = {
+            "pass": False,
+            "judge_invalid": True,
+            "issues": ["评审无效（需重跑评审）"],
+            "verdict": {},
+            "time": "t4",
+        }
+        budget = vj.round_budget_status(history, current)
+        self.assertEqual(budget["style_rounds_used"], 0)
+        self.assertEqual(budget["style_round_limit"], 3)
+        self.assertTrue(budget["can_continue"])
+        self.assertEqual(budget["category"], "judge_invalid")
+
+    def test_history_jsonl_persists_judge_invalid_key(self):
+        # 静态检查：写入 history 的字段元组必须包含 judge_invalid
+        src = (SKILL / "scripts" / "powanjuan.py").read_text(encoding="utf-8")
+        self.assertIn('"judge_invalid"', src)
+        self.assertRegex(
+            src,
+            r'for k in \([^)]*"pass".*"judge_invalid".*"issues"',
+        )
 
 
 if __name__ == "__main__":

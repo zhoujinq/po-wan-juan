@@ -19,27 +19,53 @@ STYLE_ROUND_LIMIT = 3
 ALLOWED_PARAGRAPH_BELONGS = frozenset({"主线", "副线", "无关"})
 OFF_TOPIC_SYNONYMS = ("无关", "不相关", "无关联", "弱相关", "硬串", "拼盘", "偏离", "凑数")
 
-# v2.1.0-r2：评审与写作解耦——拦截评审在 problems/comment/why 中给出可直接照抄的替换句
+# v2.1.0-r3：评审与写作解耦——拦截可照抄替写句；排除描述作者已改结果的复审确认语
 JUDGE_REWRITE_RE = re.compile(
-    r"(?:(?<!已)(?<!经)(?:改为|改成|改写为|改写成|替换成|替换为)|"
-    r"可改为|可改成|建议改为|建议改成|建议改写为|建议写成|可以写成|"
-    r"不妨改成|不妨改为|直接写成|示范|参考改写|改句)\s*[：:「『\"“]"
+    r"(?:"
+    r"(?:改为|改成|改写为|改写成|替换成|替换为|换成|重写为|重写成|"
+    r"可改为|可改成|可写成|可以写成|建议改为|建议改成|建议改写为|建议写成|建议写作|建议表述为|"
+    r"不妨改成|不妨改为|直接写成|可以直接用|可直接用|示范|参考改写|参考写法|改句|写成)"
+    r"\s*(?:[^「『\"“：:\n]{0,8})?\s*[：:「『\"“]"
+    r"|"
+    r"(?:例如|比如|譬如)\s*[「『\"“]"
+    r")"
 )
+
+# 复审确认语：描述「作者/原文/他已经改成了……」不算替写
+_PAST_CONFIRM_PREFIX_RE = re.compile(
+    # 「作者/他已把…改成」或「原文已写成」——主语与改写动词紧邻，避免「他的处境，例如『…』」误排
+    r"(?:作者|原文|他|她|读者|正文|本轮|这轮|日报).{0,12}(?:已|已经)?把.{0,16}$"
+    r"|(?:已|已经)$"
+    r"|(?:作者|原文|本轮|这轮).{0,8}(?:已|已经)$"
+)
+
+
+def _is_past_tense_confirmation(text: str, match_start: int) -> bool:
+    """匹配点之前若在叙述作者/原文已完成的修改，则不算替写泄漏。"""
+    prefix = text[max(0, match_start - 36):match_start]
+    return bool(_PAST_CONFIRM_PREFIX_RE.search(prefix))
+
+
+def _text_has_rewrite_leak(text: str) -> bool:
+    for match in JUDGE_REWRITE_RE.finditer(text):
+        if not _is_past_tense_confirmation(text, match.start()):
+            return True
+    return False
 
 
 def find_judge_rewrite_leak(verdict: dict) -> list[str]:
     """检测评审输出是否夹带可直接照抄的改写句（返回命中的字段位置列表）。"""
     hits: list[str] = []
     for idx, problem in enumerate(verdict.get("problems") or [], 1):
-        if isinstance(problem, str) and JUDGE_REWRITE_RE.search(problem):
+        if isinstance(problem, str) and _text_has_rewrite_leak(problem):
             hits.append(f"problems[{idx}]")
     comment = verdict.get("comment")
-    if isinstance(comment, str) and JUDGE_REWRITE_RE.search(comment):
+    if isinstance(comment, str) and _text_has_rewrite_leak(comment):
         hits.append("comment")
     for row in verdict.get("sentences") or []:
         if isinstance(row, dict):
             why = row.get("why")
-            if isinstance(why, str) and JUDGE_REWRITE_RE.search(why):
+            if isinstance(why, str) and _text_has_rewrite_leak(why):
                 hits.append(f"sentences[{row.get('sid') or '?'}].why")
     return hits
 
@@ -179,15 +205,27 @@ def classify_judge_issues(record: dict) -> dict:
 
 
 def round_budget_status(history: list[dict], current_record: dict, style_limit: int = STYLE_ROUND_LIMIT) -> dict:
-    """计算分层轮次预算：事实/归属类不设上限，纯措辞类最多 3 轮。"""
+    """计算分层轮次预算：事实/归属类不设上限，纯措辞类最多 3 轮；无效评审不占写作修改轮数。"""
     current_cls = classify_judge_issues(current_record)
     style_rounds = 0
     for item in history:
-        if item.get("pass"):
+        if item.get("pass") or item.get("judge_invalid"):
             continue
         cat = item.get("issue_category")
         if cat == "style_only":
             style_rounds += 1
+
+    # 无效评审：不计入措辞轮数，直接提示重跑评审
+    if current_record.get("judge_invalid"):
+        return {
+            "category": "judge_invalid",
+            "unlimited": True,
+            "style_rounds_used": style_rounds,
+            "style_round_limit": style_limit,
+            "can_continue": True,
+            "advice": "本次评审无效（夹带可照抄改写句）：无需改日报正文，请直接重跑独立评审 judge-run。",
+        }
+
     if not current_record.get("pass") and current_cls["category"] == "style_only":
         # 如果当前记录尚未计入 history，则 +1；若已在末尾，不重复计数
         if not history or history[-1].get("time") != current_record.get("time"):

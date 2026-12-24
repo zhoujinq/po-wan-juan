@@ -3696,7 +3696,7 @@ def record_judge(root: Path, day: date, verdict_text: str, judge_model: str, wri
     history_path.parent.mkdir(parents=True, exist_ok=True)
     with history_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(
-            {k: record[k] for k in ("time", "body_sha", "file", "is_candidate", "judge_model", "pass", "issues", "scores", "issue_category")},
+            {k: record[k] for k in ("time", "body_sha", "file", "is_candidate", "judge_model", "pass", "judge_invalid", "issues", "scores", "issue_category")},
             ensure_ascii=False,
         ) + "\n")
     record["judge_file"] = str(path)

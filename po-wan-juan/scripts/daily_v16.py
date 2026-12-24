@@ -619,22 +619,52 @@ def notes_digest(root: Path, day: date) -> str:
 
 # ---------------- 独立评审（LLM-as-Judge） ----------------
 
+def summary_natural_paragraphs(summary: str) -> list[str]:
+    """按空行切今日摘要自然段；排除 Markdown 标题行、作者/说明引用行与空白。"""
+    text = (summary or "").strip()
+    if not text:
+        return []
+    paras: list[str] = []
+    for block in re.split(r"\n\s*\n", text):
+        content_lines: list[str] = []
+        for ln in block.splitlines():
+            s = ln.strip()
+            if not s:
+                continue
+            if s.startswith("#"):
+                continue
+            if s.startswith(">"):
+                continue
+            content_lines.append(s)
+        if content_lines:
+            paras.append("\n".join(content_lines))
+    return paras
+
+
 def judge_sentences(body: str) -> list[dict]:
-    """把今日摘要和今日收获逐句编号（S01…），评审必须逐句给结论，不能跳。"""
+    """把今日摘要和今日收获逐句编号（S01…），评审必须逐句给结论，不能跳。
+
+    今日摘要的 paragraph 按「空行分隔的自然段」编号（与评审提示词「自然段」一致），
+    不把标题行、作者行算进段数。
+    """
     layers = parse_layers(body)
     out: list[dict] = []
     for layer in (LAYER_SUMMARY, LAYER_GAINS):
         text = layers.get(layer, "")
-        chunks = gain_items(text) if layer == LAYER_GAINS else [p for p in text.splitlines() if p.strip()]
-        for idx, chunk in enumerate(chunks, 1):
+        if layer == LAYER_GAINS:
+            chunk_rows: list[tuple[int | None, str]] = [(None, item) for item in gain_items(text)]
+        else:
+            chunk_rows = [(idx, para) for idx, para in enumerate(summary_natural_paragraphs(text), 1)]
+        for para_idx, chunk in chunk_rows:
             for sentence in SENTENCE_SPLIT_RE.split(chunk):
                 sentence = sentence.strip()
                 if compact_len(SOURCE_REF_RE.sub("", sentence)) >= 4:
                     item = {"sid": f"S{len(out) + 1:02d}", "layer": layer, "text": sentence}
-                    if layer == LAYER_SUMMARY:
-                        item["paragraph"] = idx
+                    if para_idx is not None:
+                        item["paragraph"] = para_idx
                     out.append(item)
     return out
+
 
 
 JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
@@ -799,25 +829,76 @@ _FILLER_TEXTS = frozenset({
     "通过", "合格", "正常", "没问题", "无问题", "n/a", "none", "null",
 })
 
+# 空壳敷衍语：整句或去掉后几乎无剩余实质内容时拒绝
+_EMPTY_SHELLS = (
+    "比原话多说了一些东西",
+    "比原话多说了东西",
+    "总结了今天的内容",
+    "说了今天的重点",
+    "有一定启发",
+    "比原话更清楚",
+    "没有新增内容",
+    "没有新增",
+    "多说了一些东西",
+)
+
 
 def _norm_alnum_cjk(text: str) -> str:
     return "".join(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", text or "")).lower()
 
 
+def _is_repetitive_padding(norm: str) -> bool:
+    """拒绝「无无无无」「略略略略」「哈哈哈哈」及低字符多样性占位。"""
+    if len(norm) < 4:
+        return False
+    uniq = len(set(norm))
+    if uniq <= 2:
+        return True
+    if len(norm) >= 6 and uniq / len(norm) <= 0.34:
+        return True
+    for n in range(1, min(4, len(norm) // 2 + 1)):
+        unit = norm[:n]
+        if not unit:
+            continue
+        reps = len(norm) // len(unit)
+        if reps >= 3 and norm == unit * reps + unit[: len(norm) % len(unit)]:
+            return True
+    return False
+
+
+def _is_empty_shell(text: str, norm: str) -> bool:
+    for shell in _EMPTY_SHELLS:
+        sn = _norm_alnum_cjk(shell)
+        if not sn:
+            continue
+        if sn == norm or sn in norm:
+            remainder = norm.replace(sn, "")
+            if len(remainder) < 6:
+                return True
+    return False
+
+
 def _is_substantive_str(val: object, min_chars: int = 6) -> bool:
-    """严格字符串 + 实质内容检查：拒绝 bool/int/None、纯标点、敷衍词（无/没有/同上）和过短占位。"""
+    """严格字符串 + 实质内容检查：拒绝 bool/int/None、纯标点、敷衍词、重复字符占位与空壳短语。"""
     if not isinstance(val, str):
         return False
     norm = _norm_alnum_cjk(val)
     if not norm or norm in _FILLER_TEXTS:
         return False
-    return len(norm) >= min_chars
+    if len(norm) < min_chars:
+        return False
+    if _is_repetitive_padding(norm):
+        return False
+    if _is_empty_shell(val, norm):
+        return False
+    return True
 
 
 def _expected_summary_paragraph_count(sentences: list[dict], body: str | None = None) -> int:
+    """今日摘要自然段数：与 summary_natural_paragraphs / judge_sentences 同一口径。"""
     if isinstance(body, str) and body.strip():
         summary = parse_layers(body).get(LAYER_SUMMARY, "") or ""
-        return len([p for p in summary.splitlines() if p.strip() and not p.strip().startswith("#")])
+        return len(summary_natural_paragraphs(summary))
     para_nums = {
         s["paragraph"]
         for s in sentences

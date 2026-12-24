@@ -465,7 +465,7 @@ class ExampleAndRepoTests(unittest.TestCase):
 
     def test_docs_declare_coach_positioning_and_local_profile(self):
         skill = (ROOT / "po-wan-juan" / "SKILL.md").read_text(encoding="utf-8-sig")
-        self.assertIn("个人认知教练，不是新闻摘要", skill)
+        self.assertIn("懂他的同行朋友，不是新闻摘要", skill)
         self.assertIn("coach-profile.json", skill)
         self.assertIn("今日材料", skill)
         loop = (ROOT / "po-wan-juan" / "references" / "daily-loop.md").read_text(encoding="utf-8-sig")

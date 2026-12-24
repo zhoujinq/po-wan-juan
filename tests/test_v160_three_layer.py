@@ -144,11 +144,13 @@ class StructureTests(unittest.TestCase):
         self.assertIn("banned_small_action", rules(self.check(body)[1]))
 
     def test_action_is_optional_and_at_most_one(self):
+        # v2.1.0 第一红线：不再允许用「行动：」派任务
         body = v16_support.three_layer_body(["001"])
         self.assertEqual(self.check(body)[0], 0)
         one = body.replace(v16_support.SUMMARY, v16_support.SUMMARY + "\n\n行动：明天给主流程写一句验收标准。")
-        self.assertEqual(self.check(one)[0], 0)
-
+        code, res = self.check(one)
+        self.assertEqual(code, 2)
+        self.assertIn("coach_action_label", rules(res))
     def test_summary_rejects_sources_titles(self):
         for extra, rule in (("〔001〕", "summary_has_source"), ("（来源 001）", "summary_has_source"),
                             ("《虚构》", "title_marks")):

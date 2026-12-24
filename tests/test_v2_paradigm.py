@@ -505,16 +505,16 @@ class V201TimingPopupAndPureImageTests(unittest.TestCase):
 class V2DocsAndPopupConsistencyTests(unittest.TestCase):
     def test_run_card_and_docs_aligned_to_v202(self):
         card = powanjuan.render_daily_run_card(day=DAY_OBJ)
-        self.assertIn("# 破万卷 · 今日执行卡（v2.0.2）", card)
+        self.assertIn("# 破万卷 · 今日执行卡（v2.1.0）", card)
         self.assertIn("控制在 350–400 字左右", card)
         self.assertIn("严禁凭空替我派任务", card)
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.0.2", skill)
+        self.assertIn("v2.1.0", skill)
         self.assertIn("validate-daily --file", skill)
         self.assertIn("promote-daily", skill)
         self.assertIn("95%", skill)
         std = (SKILL / "references" / "coach-writing-standard.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.0.2", std)
+        self.assertIn("v2.1.0", std)
         self.assertIn("95%", std)
 
 

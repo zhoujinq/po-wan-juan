@@ -1,10 +1,10 @@
-"""v2.0.2：空日占位（一日一档）与 22 点执行卡同步。
+"""v2.1.0：空日占位（一日一档）与 22 点执行卡同步。
 
 规则：
 - 某自然日无有效聊天记录时，仍生成 daily/<YYYY-MM-DD>.md（绝不合并多天）
 - 正文明确写「当天没有聊天记录，不做破万卷分析」
 - validate-daily / finish-daily 将其视为已完成的空日交付（非【待撰写】草稿）
-- 执行卡须含 v2.0.2、carrier「贴图」说明与空日占位规则
+- 执行卡须含 v2.1.0、carrier「贴图」说明与空日占位规则
 """
 
 from __future__ import annotations
@@ -174,18 +174,18 @@ class EmptyDayNoMergeTests(unittest.TestCase):
 
 class V202RunCardSyncTests(unittest.TestCase):
     def test_versions_are_v202(self):
-        self.assertEqual(powanjuan.VERSION, "2.0.2")
+        self.assertEqual(powanjuan.VERSION, "2.1.0")
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8-sig")
-        self.assertIn("# 破万卷（v2.0.2）", skill)
+        self.assertIn("# 破万卷（v2.1.0）", skill)
         rem = (SCRIPTS / "windows-reminder.ps1").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.0.2", rem.splitlines()[0])
-        self.assertIn("$ScriptVersion = '2.0.2'", rem)
+        self.assertIn("v2.1.0", rem.splitlines()[0])
+        self.assertIn("$ScriptVersion = '2.1.0'", rem)
         show = (SCRIPTS / "show-result.ps1").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.0.2", show.splitlines()[0])
+        self.assertIn("v2.1.0", show.splitlines()[0])
 
     def test_run_card_mentions_tie_tu_carrier_and_empty_day(self):
         card = powanjuan.render_daily_run_card(day=DAY)
-        self.assertIn("# 破万卷 · 今日执行卡（v2.0.2）", card)
+        self.assertIn("# 破万卷 · 今日执行卡（v2.1.0）", card)
         self.assertIn('carrier: "贴图"', card)
         self.assertIn(EMPTY_MARK, card)
         self.assertIn("一日一档", card)

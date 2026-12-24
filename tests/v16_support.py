@@ -80,7 +80,12 @@ def pass_verdict(sentences, comment="虚构评审：全部通过。"):
     quote = sentences[0]["text"] if sentences else "虚构判断句，必须来自日报。"
     return json.dumps({"verdict": "PASS",
                        "has_insight": True, "insight_quote": quote,
+                       "insight_irreplaceable": True,
+                       "insight_delta": "把他的原话与当天评测方法合成可核对的范围规则，比原话多说清了取舍标准。",
                        "reusable": True, "reusable_quote": quote,
+                       "tone_boundary": True, "tone_check": "同行朋友视角，无纠错、挑刺或派任务。",
+                       "mainline_focus": True, "mainline": "用可验收标准划定每版范围。",
+                       "paragraph_mainlines": [{"paragraph": 1, "belongs_to": "主线", "why": "全段围绕验收先行主线。"}],
                        "scores": {"logic": 5, "specific": 5, "attribution": 5, "faithful": 5, "value": 5},
                        "sentences": [{"sid": s["sid"], "ok": True, "issues": [], "why": "成立"} for s in sentences],
                        "problems": [], "comment": comment}, ensure_ascii=False)

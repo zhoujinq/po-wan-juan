@@ -23,6 +23,34 @@ GAINS_RUBRIC_ADDENDUM = (
 )
 
 
+# v2.1.0：反橡皮图章独立评审硬门（语气边界、单主线聚焦、洞见不可替代性、评审与写作解耦）
+V210_JUDGE_ADDENDUM = """## v2.1.0 反橡皮图章硬门（优先于上文所有口径）
+
+定位：读者要的是「懂他的同行朋友」，不是老师、教练或上司。
+
+1. **语气边界 tone_boundary**（第一红线）：出现以下任何一种，tone_boundary 必须为 false，并在 tone_check 里指出句子编号：
+   - 评判、降级他的原话（如「先降级成待验证假设」「只是断言」）；
+   - 挑他原话或记录的刺、审讯式追问（如「你只留下一句……没说是……」「却没记价格、数量和理由」）；
+   - 派任务、布置作业、指令口吻（如「行动：……」「小动作：……」「你的下一步：……」「你该练的是……」）。
+   他自己写下的计划被如实转述成他的决定，不算派任务。
+2. **单主线聚焦 mainline_focus**：今日摘要出现多条互不相干的线并排拼盘、把不相干材料硬说成「指向同一处」「同一个判断」、副线只并列摘抄两句原话却没有判断、或摘要外露 009/018 这类内部编号，mainline_focus 必须为 false。只写 1 条主线、最多带 1 条与他原话直接相连且有判断的副线，才算 true。
+3. **洞见不可替代性 insight_irreplaceable + insight_delta**（反安慰性常识硬门）：
+   - 仅当 insight_quote **只对他、只对今天成立**（换一天或换一个人就会失效或变空）时，insight_irreplaceable 才为 true；若只是「先保状态才能进步」「熬过低谷就会变强」这类安慰性常识或泛泛鸡汤，insight_irreplaceable 必须为 false，且对应句子标 platitude。
+   - insight_delta 必须用一句具体的话写清：insight_quote **比他自己的原话多说清楚了什么**（若只是把他的原话换词复述，insight_irreplaceable 必须为 false）。
+4. **评审与写作解耦（严禁替写）**：problems 里只写「哪一句、违背哪条标准、朝什么方向改」，**禁止给出可直接照抄的改写句子（不要写「改成『……』」）**，避免作者第二轮向评审措辞收敛。
+
+输出 JSON 里必须额外包含：
+- "tone_boundary": true 或 false
+- "mainline_focus": true 或 false
+- "insight_irreplaceable": true 或 false
+- "insight_delta": "一句话写清 insight_quote 比他自己原话多说清楚了什么（不能留空）"
+- "mainline": "今日摘要的主线，一句话"
+- "paragraph_mainlines": [{"paragraph": 1, "belongs_to": "主线 或 副线 或 无关", "why": "一句话"}]（今日摘要每一段一条，不能漏）
+- "tone_check": "语气红线核查结论，一句话；有问题时写句子编号"
+
+任一项缺失，或 tone_boundary / mainline_focus / insight_irreplaceable 任一不为 true，或 insight_delta / tone_check 为空，或 paragraph_mainlines 含「无关」段，verdict 就是 FAIL。"""
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", "", str(text or "")).strip()
 

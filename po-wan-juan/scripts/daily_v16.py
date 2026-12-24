@@ -65,6 +65,9 @@ JUDGE_ISSUES = {
     "banned": "出现禁用写法/不分段/空泛建议",
     "restatement": "只描述不判断的复述（换个人也写得出来，一票否决）",
     "low_value": "没有信息增量（复述、凑字数、正确废话）",
+    "coaching": "教练式纠错、挑刺、降级他的原话或派任务（v2.1.0 第一红线，一票否决）",
+    "scattered": "摘要多线拼盘、硬串无关材料或副线只抄原话无判断（v2.1.0 单主线硬门，一票否决）",
+    "platitude": "安慰性常识/换一天仍成立的伪洞见（v2.1.0 不可替代性硬门，一票否决）",
 }
 JUDGE_PASS_SCORE = 4
 JUDGE_GATES = ("has_insight", "reusable")
@@ -212,6 +215,52 @@ def _v(rule: str, hint: str, position: int = 0, **extra) -> dict:
     return {"rule": rule, "hint": hint, "position": position, **extra}
 
 
+
+# ---------------- v2.1.0：第一红线（教练式纠错/派任务）与内部编号外露 ----------------
+
+V210_BODY_RULES = (
+    ("coach_action_label", re.compile(r"(?:^|[\n。！？!?；;])\s*(?:\*\*)?\s*(?:行动|小动作)\s*(?:\*\*)?\s*[：:]", re.M),
+     "v2.1.0 第一红线：不给他派任务、不布置作业，删掉「行动：」「小动作：」句；他自己写下的计划只如实转述成他的决定。"),
+    ("coach_downgrade", re.compile(r"降级成待验证|降级为待验证|先降级成|只是断言"),
+     "v2.1.0 第一红线：不评判、不降级他的原话；他的话和外部数据不一致时只并排呈现，不下裁判结论。"),
+    ("coach_probe", re.compile(r"你只留下一句|只留下一句[^。！？\n]{0,40}没说"),
+     "v2.1.0 第一红线：不挑他原话的刺（「你只留下一句……没说是……」）；直接写他这句话和当天材料的关系。"),
+    ("coach_next_step", re.compile(r"你的下一步\s*[：:]|下一步\s*[：:]\s*把"),
+     "v2.1.0 第一红线：不用「你的下一步：」给他布置动作。"),
+)
+V210_BARE_ID_RE = re.compile(r"(?<![〔\dA-Za-z.\-])\d{3}(?![〕\dA-Za-z%．.])\s*(?:里|说|中|那个)")
+V210_LINK_RE = re.compile(r"同一个判断|同一处|同一个答案|指向同一|同指一处|同一个动作|同一条线|同一个信号|同一个结论|同一件事|同一种|同一个")
+V210_LINK_MAX = 1
+
+
+def v210_violations(body: str) -> list[dict]:
+    """v2.1.0 机械硬门：只拦截明显极端（派任务/降级/挑刺）与摘要内部编号外露。"""
+    layers = parse_layers(body)
+    summary = layers.get(LAYER_SUMMARY, "") or ""
+    gains = layers.get(LAYER_GAINS, "") or ""
+    front = summary + "\n" + gains
+    out: list[dict] = []
+    for rule, pattern, hint in V210_BODY_RULES:
+        match = pattern.search(front)
+        if match:
+            out.append(_v(rule, hint, match.start()))
+    match = V210_BARE_ID_RE.search(summary)
+    if match:
+        out.append(_v("summary_bare_internal_id",
+                      "v2.1.0：今日摘要不外露 009、018 这类内部编号；直接写出那条材料说了什么。", match.start()))
+    return out
+
+
+def v210_advisories(body: str) -> list[dict]:
+    """v2.1.0 软提示：串线套话超过 1 次时提示检查是否存在硬串，不硬拦截。"""
+    summary = parse_layers(body).get(LAYER_SUMMARY, "") or ""
+    hits = V210_LINK_RE.findall(summary)
+    if len(hits) > V210_LINK_MAX:
+        return [_v("summary_link_words_advisory",
+                   f"v2.1.0 单主线提示：「同一个判断」「指向同一处」这类串线说法摘要里建议不超过 {V210_LINK_MAX} 次，当前 {len(hits)} 次（仅提示）。")]
+    return []
+
+
 def counter_violations(body: str, profile: dict | None = None) -> list[dict]:
     """反例回归规则（通用模式）＋画像驱动的归因校验。旧格式正文同样适用。"""
     out: list[dict] = []
@@ -220,6 +269,7 @@ def counter_violations(body: str, profile: dict | None = None) -> list[dict]:
         if match:
             out.append(_v(rule, hint, match.start()))
     out.extend(attribution_violations(body, profile or {}))
+    out.extend(v210_violations(body))
     return out
 
 
@@ -634,7 +684,7 @@ def build_judge_prompt(body: str, profile: dict, notes_text: str, own_words: str
         own_words=own_words or "（当天没有他自己的随笔）",
         examples=examples or DEFAULT_JUDGE_EXAMPLES,
     )
-    additions = [vj.GAINS_RUBRIC_ADDENDUM]
+    additions = [vj.GAINS_RUBRIC_ADDENDUM, vj.V210_JUDGE_ADDENDUM]
     anti_flip = vj.build_anti_flip_section(prev_record, sentences)
     if anti_flip:
         additions.append(anti_flip)
@@ -712,6 +762,32 @@ def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
         elif not _quote_in_sentences(quote, sentences):
             issues.append(f"硬门证据不实：{quote_key} 不是待审句子原文")
             hard_fail = True
+    # v2.1.0：语气边界、单主线聚焦、洞见不可替代性三道硬门（缺字段按不通过处理）
+    for gate, label in (
+        ("tone_boundary", "语气边界：无教练式纠错、挑刺、派任务"),
+        ("mainline_focus", "单主线聚焦：非拼盘、无硬串、副线有判断"),
+        ("insight_irreplaceable", "洞见不可替代性：只对他且只对今天成立，非安慰性常识"),
+    ):
+        ok = verdict.get(gate) is True
+        gates[gate] = ok
+        if not ok:
+            issues.append(f"硬门未过：{gate} 不是 true（{label}）")
+            hard_fail = True
+    if not str(verdict.get("insight_delta") or "").strip():
+        issues.append("v2.1.0 评审缺 insight_delta（未说明核心判断比他自己原话多说清楚了什么）")
+        hard_fail = True
+    if not str(verdict.get("tone_check") or "").strip():
+        issues.append("v2.1.0 评审缺 tone_check（语气红线核查结论）")
+        hard_fail = True
+    para_rows = verdict.get("paragraph_mainlines")
+    if not isinstance(para_rows, list) or not para_rows:
+        issues.append("v2.1.0 评审缺 paragraph_mainlines（今日摘要逐段主线归属）")
+        hard_fail = True
+    else:
+        for row in para_rows:
+            if isinstance(row, dict) and "无关" in str(row.get("belongs_to") or ""):
+                issues.append(f"主线聚焦未过：第 {row.get('paragraph')} 段与主线无关——{str(row.get('why') or '').strip()}")
+                hard_fail = True
     judged = {}
     for row in verdict.get("sentences") or []:
         if isinstance(row, dict) and row.get("sid"):

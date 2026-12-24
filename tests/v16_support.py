@@ -78,6 +78,11 @@ def read_ok_ids(powanjuan, root: Path, day_text: str):
 
 def pass_verdict(sentences, comment="虚构评审：全部通过。"):
     quote = sentences[0]["text"] if sentences else "虚构判断句，必须来自日报。"
+    para_nums = sorted({
+        s.get("paragraph", 1) for s in sentences
+        if isinstance(s, dict) and s.get("layer") == "今日摘要"
+    }) or [1]
+    para_rows = [{"paragraph": p, "belongs_to": "主线", "why": f"第 {p} 段围绕验收先行主线展开。"} for p in para_nums]
     return json.dumps({"verdict": "PASS",
                        "has_insight": True, "insight_quote": quote,
                        "insight_irreplaceable": True,
@@ -85,7 +90,7 @@ def pass_verdict(sentences, comment="虚构评审：全部通过。"):
                        "reusable": True, "reusable_quote": quote,
                        "tone_boundary": True, "tone_check": "同行朋友视角，无纠错、挑刺或派任务。",
                        "mainline_focus": True, "mainline": "用可验收标准划定每版范围。",
-                       "paragraph_mainlines": [{"paragraph": 1, "belongs_to": "主线", "why": "全段围绕验收先行主线。"}],
+                       "paragraph_mainlines": para_rows,
                        "scores": {"logic": 5, "specific": 5, "attribution": 5, "faithful": 5, "value": 5},
                        "sentences": [{"sid": s["sid"], "ok": True, "issues": [], "why": "成立"} for s in sentences],
                        "problems": [], "comment": comment}, ensure_ascii=False)

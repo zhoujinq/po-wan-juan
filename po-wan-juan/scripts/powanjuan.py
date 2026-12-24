@@ -1335,7 +1335,7 @@ def writing_brief(root: Path | None = None, kind: str = "daily") -> dict:
         ]
     else:
         brief["rules"] = [
-            "①今日摘要≤400字，只写结论、不标来源；材料碰到他的主线时说清对他意味着什么；确实重要才写一句「行动：……」",
+            "①今日摘要 350–400 字左右，只写结论、不标来源；材料碰到他的主线时说清对他意味着什么；不写「行动：」句，不替他布置动作；他自己写下的计划只转述成他的决定",
             "②今日收获 8–15 条、合计≤1000字：每条＝具体知识/判断/新信息＋一句「对你有什么用」＋末尾〔来源编号〕",
             "③分类档案不限长度：课题/点子/新信息/真知灼见/时政热点/技术突破六类，每条带〔编号〕；读过但不留的放「### 读过但不留」，每条一句理由",
             "④每条读到全文的条目都要在②或③出现（覆盖率 100%）；没读到的不引用、不编造",
@@ -1475,6 +1475,7 @@ def command_validate_daily(args: argparse.Namespace) -> int:
             match = pattern.search(target)
             if match:
                 violations.append({"rule": rule, "hint": hint, "position": match.start()})
+        advisories.extend(dv.v210_advisories(body))
     strict = bool(getattr(args, "strict", False))
     body_only = bool(getattr(args, "body_only", False))
     extra: dict = {}
@@ -1526,6 +1527,7 @@ def command_validate_daily(args: argparse.Namespace) -> int:
             gates["notes"] = "passed" if not note_v else "failed"
             if not profile:
                 gates["attribution"] = "passed"
+            advisories.extend(dv.check_mainline_artifact(located[0], located[1], body)["advisories"])
     ok = not (too_long or empty or violations)
     result = {
         "ok": ok,
@@ -3666,7 +3668,7 @@ def record_judge(root: Path, day: date, verdict_text: str, judge_model: str, wri
     sha = dv.body_sha(body)
     sentences = dv.judge_sentences(body)
     verdict = dv.extract_json(verdict_text)
-    evaluation = dv.evaluate_verdict(verdict, sentences)
+    evaluation = dv.evaluate_verdict(verdict, sentences, body=body)
     independent = bool(judge_model) and judge_model.strip().lower() != (writer_model or "").strip().lower()
     if not independent:
         evaluation["pass"] = False
@@ -3677,7 +3679,10 @@ def record_judge(root: Path, day: date, verdict_text: str, judge_model: str, wri
     record = {"date": day.isoformat(), "time": datetime.now().isoformat(timespec="seconds"),
               "body_sha": sha, "file": str(target_path), "is_candidate": is_candidate,
               "judge_model": judge_model, "writer_model": writer_model,
-              "independent": independent, "pass": evaluation["pass"], "issues": evaluation["issues"],
+              "independent": independent, "pass": evaluation["pass"],
+              "judge_invalid": bool(evaluation.get("judge_invalid", False)),
+              "advisories": evaluation.get("advisories", []),
+              "issues": evaluation["issues"],
               "scores": evaluation.get("scores"), "gates": evaluation.get("gates"),
               "flagged": evaluation.get("flagged"), "skipped": evaluation.get("skipped"),
               "stated_verdict": evaluation.get("stated_verdict"), "sentences": sentences,
@@ -3707,11 +3712,19 @@ def _judge_result(record: dict) -> dict:
             if record.get("is_candidate")
             else "评审通过：跑 finish-daily。"
         )
+    elif record.get("judge_invalid"):
+        next_hint = (
+            "本次评审无效（评审输出夹带了可直接照抄的改写句，违背评审与写作解耦）："
+            "无需改动日报正文，请直接重跑独立评审 judge-run。"
+        )
     else:
         next_hint = budget.get("advice") or (
             "评审不通过：按 issues 逐条改写正文（事实/归属错必须修完，纯措辞类限 3 轮），再 validate-daily --strict 和 judge-run。"
         )
-    return {"ok": record["pass"], "pass": record["pass"], "judge_file": record.get("judge_file"),
+    return {"ok": record["pass"], "pass": record["pass"],
+            "judge_invalid": bool(record.get("judge_invalid", False)),
+            "advisories": record.get("advisories", []),
+            "judge_file": record.get("judge_file"),
             "body_sha": record.get("body_sha"), "is_candidate": bool(record.get("is_candidate")),
             "judge_model": record["judge_model"], "writer_model": record["writer_model"],
             "scores": record.get("scores"), "gates": record.get("gates"), "issues": record["issues"],

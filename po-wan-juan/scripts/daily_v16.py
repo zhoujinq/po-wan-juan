@@ -43,7 +43,8 @@ SOURCE_REF_RE = re.compile(r"〔\s*(\d{3}(?:\s*[、,，/]\s*\d{3})*)\s*〕")
 ITEM_LINE_RE = re.compile(r"^\s*(?:\d+\s*[.、)）]|[-*•])\s*")
 H2_RE = re.compile(r"^##\s+(.+?)\s*$")
 H3_RE = re.compile(r"^###\s+(.+?)\s*$")
-SENTENCE_SPLIT_RE = _load_v2_sibling("v2_judge").SENTENCE_SPLIT_RE
+_v2_judge = _load_v2_sibling("v2_judge")
+SENTENCE_SPLIT_RE = _v2_judge.SENTENCE_SPLIT_RE
 
 # 阶段一：逐篇笔记字段（豆包工作 CLI 并行产出，按条目 ID 落盘 memory/notes/<日期>/<ID>.json）
 NOTE_FIELDS = ("id", "read", "gist", "points", "category", "keep", "use_for_you", "not_keep_reason")
@@ -75,7 +76,7 @@ JUDGE_GATE_QUOTES = {"has_insight": "insight_quote", "reusable": "reusable_quote
 
 BANNED_RULES = (
     ("banned_small_action", re.compile(r"小动作"),
-     "v1.6 全面禁用「小动作」：确实重要才写一句「行动：……」，不重要就不写。"),
+     "v2.1.0 第一红线：禁用「小动作」与「行动：」句，不替他布置动作；他自己写下的计划只转述成他的决定。"),
     ("banned_fixed_lead", re.compile(r"今天最值得带走"),
      "v1.6 不要固定开头「今天最值得带走的……」，直接写结论。"),
 )
@@ -251,14 +252,76 @@ def v210_violations(body: str) -> list[dict]:
     return out
 
 
+V210_TIME_OPENING_RE = re.compile(
+    r"^(?:今天)?(?:凌晨|早上|上午|中午|下午|晚上|昨晚|昨夜|\d{1,2}[:：]\d{2}|\d{1,2}点)"
+)
+V210_MAINLINE_CANDIDATE_RE = re.compile(r"(?:^|\n)\s*(?:#+\s*|[-*]\s*)?(?:候选\s*[1-9一二三四五]|\d+[.、)）]\s*\*{0,2}候选)", re.M)
+V210_MAINLINE_PRESET_EXT_RE = re.compile(
+    r"支撑主线的外部材料|写进摘要第[一二三23]段|预选[^\n]{0,12}外部材料|硬塞[^\n]{0,12}外部材料"
+)
+
+
 def v210_advisories(body: str) -> list[dict]:
-    """v2.1.0 软提示：串线套话超过 1 次时提示检查是否存在硬串，不硬拦截。"""
+    """v2.1.0 软提示：串线套话超 1 次、或摘要首句以时间事件复述开头时提示复核，不硬拦截。"""
     summary = parse_layers(body).get(LAYER_SUMMARY, "") or ""
+    out: list[dict] = []
     hits = V210_LINK_RE.findall(summary)
     if len(hits) > V210_LINK_MAX:
-        return [_v("summary_link_words_advisory",
-                   f"v2.1.0 单主线提示：「同一个判断」「指向同一处」这类串线说法摘要里建议不超过 {V210_LINK_MAX} 次，当前 {len(hits)} 次（仅提示）。")]
-    return []
+        out.append(_v("summary_link_words_advisory",
+                      f"v2.1.0 单主线提示：「同一个判断」「指向同一处」这类串线说法摘要里建议不超过 {V210_LINK_MAX} 次，当前 {len(hits)} 次（仅提示）。"))
+    paras = [p.strip() for p in summary.splitlines() if p.strip() and not p.strip().startswith("#")]
+    if paras:
+        first_sent = SENTENCE_SPLIT_RE.split(paras[0])[0].strip()
+        if V210_TIME_OPENING_RE.match(first_sent):
+            out.append(_v("summary_opening_time_advisory",
+                          "v2.1.0 首句提示：今日摘要第一句以时间点/时段开头，请确认是在直接下不可替代判断，而非按时间复述事件经过（仅提示）。"))
+    return out
+
+
+def check_mainline_artifact(root: Path, day: date, body: str = "") -> dict:
+    """v2.1.0-r2：轻量核查动笔前 state/mainline-<日期>.md（3 个候选判断对比 + 不预设外部材料）。"""
+    path = root / "state" / f"mainline-{day.isoformat()}.md"
+    advisories: list[dict] = []
+    if not path.is_file():
+        advisories.append(_v(
+            "mainline_file_missing",
+            f"v2.1.0 动笔前提示：未找到 state/mainline-{day.isoformat()}.md，建议动笔前先做 3 个候选判断对比再定单主线（仅提示）。",
+        ))
+        return {"exists": False, "path": str(path), "candidates_count": 0,
+                "has_self_checks": False, "has_preset_external": False, "advisories": advisories}
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return {"exists": False, "path": str(path), "candidates_count": 0,
+                "has_self_checks": False, "has_preset_external": False, "advisories": advisories}
+    candidates = V210_MAINLINE_CANDIDATE_RE.findall(text)
+    has_irrep = bool(re.search(r"换一天|换个人|不可替代", text))
+    has_delta = bool(re.search(r"多说清|比他[^\n]{0,8}原话|增量", text))
+    has_self_checks = has_irrep and has_delta
+    has_preset_external = bool(V210_MAINLINE_PRESET_EXT_RE.search(text))
+    if len(candidates) < 3:
+        advisories.append(_v(
+            "mainline_candidates_incomplete",
+            f"v2.1.0 动笔前提示：state/mainline-{day.isoformat()}.md 仅识别到 {len(candidates)} 个候选判断（建议列 3 个候选对比后再择优，仅提示）。",
+        ))
+    if not has_self_checks:
+        advisories.append(_v(
+            "mainline_self_check_missing",
+            f"v2.1.0 动笔前提示：state/mainline-{day.isoformat()}.md 缺少两条自检（「换一天/换个人是否成立」与「比他原话多说清了什么」，仅提示）。",
+        ))
+    if has_preset_external:
+        advisories.append(_v(
+            "mainline_preset_external_material",
+            f"v2.1.0 动笔前提示：state/mainline-{day.isoformat()}.md 提前预设了要写进摘要的外部材料，容易导致硬串拼盘；外部材料应只在自然补全理由时入场（仅提示）。",
+        ))
+    return {
+        "exists": True,
+        "path": str(path),
+        "candidates_count": len(candidates),
+        "has_self_checks": has_self_checks,
+        "has_preset_external": has_preset_external,
+        "advisories": advisories,
+    }
 
 
 def counter_violations(body: str, profile: dict | None = None) -> list[dict]:
@@ -343,7 +406,7 @@ def structure_violations(body: str) -> list[dict]:
     if re.search(r"https?://|www\.", summary, re.IGNORECASE) or re.search(r"[《》]", summary):
         out.append(_v("summary_has_title_or_link", "今日摘要不放书名号标题和链接。"))
     if len(re.findall(r"行动[：:]", summary)) > 1:
-        out.append(_v("too_many_actions", "「行动：」最多一条，而且只在确实重要时才写。"))
+        out.append(_v("too_many_actions", "v2.1.0 第一红线：不写「行动：」句，不替他布置动作；他自己写下的计划只转述成他的决定。"))
     items = gain_items(layers[LAYER_GAINS])
     if not (GAINS_MIN <= len(items) <= GAINS_MAX):
         out.append(_v("gains_count", f"今日收获要 {GAINS_MIN}–{GAINS_MAX} 条（编号列表），现在 {len(items)} 条。"))
@@ -563,11 +626,14 @@ def judge_sentences(body: str) -> list[dict]:
     for layer in (LAYER_SUMMARY, LAYER_GAINS):
         text = layers.get(layer, "")
         chunks = gain_items(text) if layer == LAYER_GAINS else [p for p in text.splitlines() if p.strip()]
-        for chunk in chunks:
+        for idx, chunk in enumerate(chunks, 1):
             for sentence in SENTENCE_SPLIT_RE.split(chunk):
                 sentence = sentence.strip()
                 if compact_len(SOURCE_REF_RE.sub("", sentence)) >= 4:
-                    out.append({"sid": f"S{len(out) + 1:02d}", "layer": layer, "text": sentence})
+                    item = {"sid": f"S{len(out) + 1:02d}", "layer": layer, "text": sentence}
+                    if layer == LAYER_SUMMARY:
+                        item["paragraph"] = idx
+                    out.append(item)
     return out
 
 
@@ -604,7 +670,7 @@ JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
 另外给五个维度各打 1–5 分（5 最好）：
 {dimensions}
 
-判定：任何一句有 issue，或任一维度低于 {pass_score} 分，或 has_insight / reusable 不为 true，或引用证据不是待审句子原文，verdict 就是 "FAIL"，并在 problems 里逐条写出要改什么（具体到句子编号，写清怎么改）。
+判定：任何一句有 issue，或任一维度低于 {pass_score} 分，或 has_insight / reusable 不为 true，或引用证据不是待审句子原文，verdict 就是 "FAIL"，并在 problems 里逐条指出句子编号、违背哪条标准、朝什么方向改（严禁给出可直接照抄的替换句或改写段落）。
 全部句子都没问题、五个维度都 ≥{pass_score} 分、两条硬门都有原句证据，才是 "PASS"。不分档，不靠平均分放行；宁缺毋滥。
 
 ## 待审句子（必须对每个编号都给结论，一个都不能漏）
@@ -625,7 +691,7 @@ JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
   "reusable_quote": "从待审句子里原样抄一句可复用的判断",
   "scores": {{"logic": 1-5, "specific": 1-5, "attribution": 1-5, "faithful": 1-5, "value": 1-5}},
   "sentences": [{{"sid": "S01", "ok": true, "issues": [], "why": "一句话"}}],
-  "problems": ["S03：……怎么改"],
+  "problems": ["S03：违背哪条标准、朝什么方向改（不给替换句）"],
   "comment": "两三句总体评价"}}
 ```
 """
@@ -728,17 +794,70 @@ def _quote_in_sentences(quote: str, sentences: list[dict]) -> bool:
     return False
 
 
-def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
-    """不信任评审自报的 verdict：按逐句结论、分数和两条证据硬门在本地重新判定。"""
+_FILLER_TEXTS = frozenset({
+    "无", "没有", "无增量", "略", "同上", "ok", "true", "false", "是", "好",
+    "通过", "合格", "正常", "没问题", "无问题", "n/a", "none", "null",
+})
+
+
+def _norm_alnum_cjk(text: str) -> str:
+    return "".join(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", text or "")).lower()
+
+
+def _is_substantive_str(val: object, min_chars: int = 6) -> bool:
+    """严格字符串 + 实质内容检查：拒绝 bool/int/None、纯标点、敷衍词（无/没有/同上）和过短占位。"""
+    if not isinstance(val, str):
+        return False
+    norm = _norm_alnum_cjk(val)
+    if not norm or norm in _FILLER_TEXTS:
+        return False
+    return len(norm) >= min_chars
+
+
+def _expected_summary_paragraph_count(sentences: list[dict], body: str | None = None) -> int:
+    if isinstance(body, str) and body.strip():
+        summary = parse_layers(body).get(LAYER_SUMMARY, "") or ""
+        return len([p for p in summary.splitlines() if p.strip() and not p.strip().startswith("#")])
+    para_nums = {
+        s["paragraph"]
+        for s in sentences
+        if isinstance(s, dict) and s.get("layer") == LAYER_SUMMARY
+        and isinstance(s.get("paragraph"), int) and not isinstance(s.get("paragraph"), bool)
+    }
+    return len(para_nums)
+
+
+def evaluate_verdict(verdict: dict | None, sentences: list[dict], body: str | None = None) -> dict:
+    """不信任评审自报的 verdict：按逐句结论、分数、证据硬门、v2.1.0 内容硬门与反替写硬门在本地重新判定。"""
     if not isinstance(verdict, dict):
-        return {"pass": False, "issues": ["评审输出不是合法 JSON，按不通过处理（重跑评审）。"],
-                "scores": {}, "gates": {}}
+        return {"pass": False, "judge_invalid": False,
+                "issues": ["评审输出不是合法 JSON，按不通过处理（重跑评审）。"],
+                "advisories": [], "scores": {}, "gates": {}}
     issues: list[str] = []
+    advisories: list[str] = []
     hard_fail = False
+    judge_invalid = False
+
+    # P0-2：评审与写作解耦——代码层拦截评审在 problems/comment/why 中给出可直接照抄的改写句
+    rewrite_leaks = _v2_judge.find_judge_rewrite_leak(verdict)
+    if rewrite_leaks:
+        judge_invalid = True
+        hard_fail = True
+        issues.append(
+            "评审无效（需重跑评审，非日报不合格）：评审输出在 "
+            + "、".join(rewrite_leaks)
+            + " 中给出了可直接照抄的改写句，违背「评审与写作解耦」原则。"
+        )
+
     scores = verdict.get("scores") if isinstance(verdict.get("scores"), dict) else {}
     for dim in JUDGE_DIMENSIONS:
+        raw_val = scores.get(dim)
+        if isinstance(raw_val, bool):
+            issues.append(f"维度分类型错误：{dim}")
+            hard_fail = True
+            continue
         try:
-            value = float(scores.get(dim))
+            value = float(raw_val)
         except (TypeError, ValueError):
             issues.append(f"缺维度分：{dim}")
             hard_fail = True
@@ -746,6 +865,7 @@ def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
         if value < JUDGE_PASS_SCORE:
             issues.append(f"维度 {dim} 只有 {value:g} 分（需 ≥{JUDGE_PASS_SCORE}）")
             hard_fail = True
+
     gates: dict[str, bool] = {}
     for gate in JUDGE_GATES:
         ok = verdict.get(gate) is True
@@ -755,14 +875,16 @@ def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
             issues.append(f"硬门未过：{gate} 不是 true（没有{label}）")
             hard_fail = True
         quote_key = JUDGE_GATE_QUOTES[gate]
-        quote = str(verdict.get(quote_key) or "").strip()
+        raw_quote = verdict.get(quote_key)
+        quote = raw_quote.strip() if isinstance(raw_quote, str) else ""
         if not quote:
             issues.append(f"硬门缺证据：{quote_key} 为空")
             hard_fail = True
         elif not _quote_in_sentences(quote, sentences):
             issues.append(f"硬门证据不实：{quote_key} 不是待审句子原文")
             hard_fail = True
-    # v2.1.0：语气边界、单主线聚焦、洞见不可替代性三道硬门（缺字段按不通过处理）
+
+    # v2.1.0：语气边界、单主线聚焦、洞见不可替代性三道硬门（严格布尔值 + 实质内容校验）
     for gate, label in (
         ("tone_boundary", "语气边界：无教练式纠错、挑刺、派任务"),
         ("mainline_focus", "单主线聚焦：非拼盘、无硬串、副线有判断"),
@@ -773,21 +895,86 @@ def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
         if not ok:
             issues.append(f"硬门未过：{gate} 不是 true（{label}）")
             hard_fail = True
-    if not str(verdict.get("insight_delta") or "").strip():
-        issues.append("v2.1.0 评审缺 insight_delta（未说明核心判断比他自己原话多说清楚了什么）")
-        hard_fail = True
-    if not str(verdict.get("tone_check") or "").strip():
-        issues.append("v2.1.0 评审缺 tone_check（语气红线核查结论）")
-        hard_fail = True
-    para_rows = verdict.get("paragraph_mainlines")
-    if not isinstance(para_rows, list) or not para_rows:
-        issues.append("v2.1.0 评审缺 paragraph_mainlines（今日摘要逐段主线归属）")
+
+    insight_delta = verdict.get("insight_delta")
+    if not _is_substantive_str(insight_delta, min_chars=8):
+        issues.append("v2.1.0 评审 insight_delta 无效（必须是不少于 8 个有效字的实质说明，不能为布尔值、纯标点或「无/没有/同上」）")
         hard_fail = True
     else:
-        for row in para_rows:
-            if isinstance(row, dict) and "无关" in str(row.get("belongs_to") or ""):
-                issues.append(f"主线聚焦未过：第 {row.get('paragraph')} 段与主线无关——{str(row.get('why') or '').strip()}")
+        raw_iq = verdict.get("insight_quote")
+        if isinstance(raw_iq, str):
+            norm_delta = _norm_alnum_cjk(insight_delta)
+            norm_quote = _norm_alnum_cjk(raw_iq)
+            if norm_quote and (norm_delta == norm_quote or (len(norm_delta) >= 8 and norm_delta in norm_quote)):
+                issues.append("v2.1.0 评审 insight_delta 无效（不能直接照抄 insight_quote，必须说明比他自己原话多说清楚了什么）")
                 hard_fail = True
+
+    tone_check = verdict.get("tone_check")
+    if not _is_substantive_str(tone_check, min_chars=4):
+        issues.append("v2.1.0 评审 tone_check 无效（必须是实质字符串，说明语气红线核查结论）")
+        hard_fail = True
+
+    mainline = verdict.get("mainline")
+    if not _is_substantive_str(mainline, min_chars=4):
+        issues.append("v2.1.0 评审缺 mainline 或内容空洞（必须用一句话明确今日摘要主线）")
+        hard_fail = True
+
+    # P0-1：paragraph_mainlines 严格类型、段数与枚举核查
+    expected_para_count = _expected_summary_paragraph_count(sentences, body=body)
+    para_rows = verdict.get("paragraph_mainlines")
+    if not isinstance(para_rows, list) or not para_rows:
+        issues.append("v2.1.0 评审缺 paragraph_mainlines（今日摘要逐段主线归属，必须是非空列表）")
+        hard_fail = True
+    else:
+        if expected_para_count > 0 and len(para_rows) != expected_para_count:
+            issues.append(
+                f"v2.1.0 评审 paragraph_mainlines 条数（{len(para_rows)}）与今日摘要实际段数（{expected_para_count}）不符"
+            )
+            hard_fail = True
+        seen_paras: set[int] = set()
+        mainline_para_count = 0
+        for idx, row in enumerate(para_rows, 1):
+            if not isinstance(row, dict):
+                issues.append(f"v2.1.0 评审 paragraph_mainlines 第 {idx} 项不是合法对象（不能直接填字符串）")
+                hard_fail = True
+                continue
+            p_num = row.get("paragraph")
+            if not isinstance(p_num, int) or isinstance(p_num, bool) or p_num < 1:
+                issues.append(f"v2.1.0 评审 paragraph_mainlines 第 {idx} 项缺合法段号 paragraph（需为正整数）")
+                hard_fail = True
+            else:
+                seen_paras.add(p_num)
+            raw_belongs = row.get("belongs_to")
+            belongs = raw_belongs.strip() if isinstance(raw_belongs, str) else ""
+            if any(syn in belongs for syn in _v2_judge.OFF_TOPIC_SYNONYMS):
+                issues.append(f"主线聚焦未过：第 {p_num or idx} 段与主线无关（belongs_to={belongs}）——{str(row.get('why') or '').strip()}")
+                hard_fail = True
+            elif belongs not in _v2_judge.ALLOWED_PARAGRAPH_BELONGS:
+                issues.append(
+                    f"v2.1.0 评审 paragraph_mainlines 第 {p_num or idx} 段 belongs_to={raw_belongs!r} 非法（只能填「主线」「副线」「无关」）"
+                )
+                hard_fail = True
+            elif belongs == "主线":
+                mainline_para_count += 1
+            if not _is_substantive_str(row.get("why"), min_chars=4):
+                issues.append(f"v2.1.0 评审 paragraph_mainlines 第 {p_num or idx} 段缺实质说明 why")
+                hard_fail = True
+        if expected_para_count > 0 and seen_paras != set(range(1, expected_para_count + 1)):
+            issues.append(
+                f"v2.1.0 评审 paragraph_mainlines 段号覆盖不完整（实际 {sorted(seen_paras)}，应为 1..{expected_para_count}）"
+            )
+            hard_fail = True
+        if mainline_para_count == 0:
+            issues.append("主线聚焦未过：paragraph_mainlines 中没有任何段落归属「主线」")
+            hard_fail = True
+
+    # P0-1 辅助提示：若 insight_quote 落在摘要第一段之外，记一条非阻塞提示
+    raw_iq_check = verdict.get("insight_quote")
+    if isinstance(raw_iq_check, str) and raw_iq_check.strip():
+        p1_sents = [s for s in sentences if s.get("layer") == LAYER_SUMMARY and s.get("paragraph") == 1]
+        if p1_sents and not _quote_in_sentences(raw_iq_check.strip(), p1_sents):
+            advisories.append("提示：insight_quote 未落在今日摘要第一段，请复核首段是否已直接亮出核心判断。")
+
     judged = {}
     for row in verdict.get("sentences") or []:
         if isinstance(row, dict) and row.get("sid"):
@@ -816,5 +1003,6 @@ def evaluate_verdict(verdict: dict | None, sentences: list[dict]) -> dict:
     passed = stated == "PASS" and not hard_fail
     if stated != "PASS" and not hard_fail:
         issues.append("评审结论为 FAIL")
-    return {"pass": passed, "issues": [] if passed else issues, "scores": scores,
+    return {"pass": passed, "judge_invalid": judge_invalid,
+            "issues": [] if passed else issues, "advisories": advisories, "scores": scores,
             "flagged": flagged, "skipped": skipped, "stated_verdict": stated, "gates": gates}

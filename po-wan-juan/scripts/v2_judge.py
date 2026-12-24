@@ -15,6 +15,34 @@ HARD_FACT_TAGS = frozenset({"unfaithful", "misattribution"})
 STYLE_TAGS = frozenset({"logic", "generic", "speculation", "banned", "restatement", "low_value"})
 STYLE_ROUND_LIMIT = 3
 
+# v2.1.0-r2：逐段主线归属枚举与同义规避词
+ALLOWED_PARAGRAPH_BELONGS = frozenset({"主线", "副线", "无关"})
+OFF_TOPIC_SYNONYMS = ("无关", "不相关", "无关联", "弱相关", "硬串", "拼盘", "偏离", "凑数")
+
+# v2.1.0-r2：评审与写作解耦——拦截评审在 problems/comment/why 中给出可直接照抄的替换句
+JUDGE_REWRITE_RE = re.compile(
+    r"(?:(?<!已)(?<!经)(?:改为|改成|改写为|改写成|替换成|替换为)|"
+    r"可改为|可改成|建议改为|建议改成|建议改写为|建议写成|可以写成|"
+    r"不妨改成|不妨改为|直接写成|示范|参考改写|改句)\s*[：:「『\"“]"
+)
+
+
+def find_judge_rewrite_leak(verdict: dict) -> list[str]:
+    """检测评审输出是否夹带可直接照抄的改写句（返回命中的字段位置列表）。"""
+    hits: list[str] = []
+    for idx, problem in enumerate(verdict.get("problems") or [], 1):
+        if isinstance(problem, str) and JUDGE_REWRITE_RE.search(problem):
+            hits.append(f"problems[{idx}]")
+    comment = verdict.get("comment")
+    if isinstance(comment, str) and JUDGE_REWRITE_RE.search(comment):
+        hits.append("comment")
+    for row in verdict.get("sentences") or []:
+        if isinstance(row, dict):
+            why = row.get("why")
+            if isinstance(why, str) and JUDGE_REWRITE_RE.search(why):
+                hits.append(f"sentences[{row.get('sid') or '?'}].why")
+    return hits
+
 GAINS_RUBRIC_ADDENDUM = (
     "## 「今日收获」格式与行动句口径（v2.0.0）\n"
     "- 「今日收获」每条固定格式为「具体知识/判断 + 对你有什么用 + 〔编号〕」，不要把正常的「对你有什么用」误判成空泛建议。\n"
@@ -28,27 +56,26 @@ V210_JUDGE_ADDENDUM = """## v2.1.0 反橡皮图章硬门（优先于上文所有
 
 定位：读者要的是「懂他的同行朋友」，不是老师、教练或上司。
 
-1. **语气边界 tone_boundary**（第一红线）：出现以下任何一种，tone_boundary 必须为 false，并在 tone_check 里指出句子编号：
+1. **语气边界 tone_boundary**（第一红线）：出现以下任何一种（包括换说法的变体），tone_boundary 必须为 false，并在 tone_check 里指出句子编号：
    - 评判、降级他的原话（如「先降级成待验证假设」「只是断言」）；
    - 挑他原话或记录的刺、审讯式追问（如「你只留下一句……没说是……」「却没记价格、数量和理由」）；
-   - 派任务、布置作业、指令口吻（如「行动：……」「小动作：……」「你的下一步：……」「你该练的是……」）。
+   - 派任务、布置作业、指令口吻（如「行动：……」「小动作：……」「你的下一步：……」「下一步：先把……」「你可以试试：……」「建议你今晚……」「你该练的是……」）。
    他自己写下的计划被如实转述成他的决定，不算派任务。
-2. **单主线聚焦 mainline_focus**：今日摘要出现多条互不相干的线并排拼盘、把不相干材料硬说成「指向同一处」「同一个判断」、副线只并列摘抄两句原话却没有判断、或摘要外露 009/018 这类内部编号，mainline_focus 必须为 false。只写 1 条主线、最多带 1 条与他原话直接相连且有判断的副线，才算 true。
+2. **单主线聚焦 mainline_focus**：今日摘要出现多条互不相干的线并排拼盘、把不相干材料硬说成「指向同一处」「同一个判断」、副线只并列摘抄两句原话却没有判断、或摘要外露 009/018/第 009 条/（009）这类内部编号，mainline_focus 必须为 false。只写 1 条主线、最多带 1 条与他原话直接相连且有判断的副线，才算 true。
 3. **洞见不可替代性 insight_irreplaceable + insight_delta**（反安慰性常识硬门）：
    - 仅当 insight_quote **只对他、只对今天成立**（换一天或换一个人就会失效或变空）时，insight_irreplaceable 才为 true；若只是「先保状态才能进步」「熬过低谷就会变强」这类安慰性常识或泛泛鸡汤，insight_irreplaceable 必须为 false，且对应句子标 platitude。
-   - insight_delta 必须用一句具体的话写清：insight_quote **比他自己的原话多说清楚了什么**（若只是把他的原话换词复述，insight_irreplaceable 必须为 false）。
-4. **评审与写作解耦（严禁替写）**：problems 里只写「哪一句、违背哪条标准、朝什么方向改」，**禁止给出可直接照抄的改写句子（不要写「改成『……』」）**，避免作者第二轮向评审措辞收敛。
+   - insight_delta 必须用一句具体的话（不少于 8 个有效字，不能填「无」「没有」「同上」或照抄 insight_quote）写清：insight_quote **比他自己的原话多说清楚了什么**（若只是把他的原话换词复述，insight_irreplaceable 必须为 false）。
+4. **评审与写作解耦（严禁替写）**：problems / comment / why 里只写「哪一句、违背哪条标准、朝什么方向改」，**严禁给出可直接照抄的改写句子（不要写「改成『……』」「改为：……」「建议写成『……』」）**；代码会拦截替写句并判本次评审无效、要求重跑。
 
 输出 JSON 里必须额外包含：
 - "tone_boundary": true 或 false
 - "mainline_focus": true 或 false
 - "insight_irreplaceable": true 或 false
-- "insight_delta": "一句话写清 insight_quote 比他自己原话多说清楚了什么（不能留空）"
-- "mainline": "今日摘要的主线，一句话"
-- "paragraph_mainlines": [{"paragraph": 1, "belongs_to": "主线 或 副线 或 无关", "why": "一句话"}]（今日摘要每一段一条，不能漏）
-- "tone_check": "语气红线核查结论，一句话；有问题时写句子编号"
-
-任一项缺失，或 tone_boundary / mainline_focus / insight_irreplaceable 任一不为 true，或 insight_delta / tone_check 为空，或 paragraph_mainlines 含「无关」段，verdict 就是 FAIL。"""
+- "insight_delta": "一句话写清 insight_quote 比他自己原话多说清楚了什么（实质说明，不可敷衍或照抄）"
+- "mainline": "今日摘要的主线，一句话（必填）"
+- "paragraph_mainlines": [{"paragraph": 1, "belongs_to": "主线 或 副线 或 无关", "why": "一句话"}]（条数必须严格等于今日摘要实际自然段数，belongs_to 只能填「主线」「副线」「无关」三选一）
+- "tone_check": "一句话核查是否存在纠错、挑刺、降级或派任务（若有，写句子编号）"
+"""
 
 
 def _norm(text: str) -> str:

@@ -515,5 +515,16 @@ class R4RewriteGateTests(unittest.TestCase):
         self.assertTrue(any("首句按时间复述事件" in i for i in res["issues"]), res["issues"])
 
 
+    def test_r5_tone_boundary_prompt_exempts_normal_gains_and_self_plan(self):
+        prompt, _ = dv.build_judge_prompt(self.body, {}, "虚构笔记", "虚构原话")
+        for marker in (
+            "以下不算派任务",
+            "正常说明「对你有什么用」的落点",
+            "顺着读者原话转述读者自己已经定好的安排或决定",
+            "凭空替读者布置新任务、下命令/祈使句",
+        ):
+            self.assertIn(marker, prompt)
+
+
 if __name__ == "__main__":
     unittest.main()

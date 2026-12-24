@@ -1084,6 +1084,16 @@ def evaluate_verdict(verdict: dict | None, sentences: list[dict], body: str | No
     passed = stated == "PASS" and not hard_fail
     if stated != "PASS" and not hard_fail:
         issues.append("评审结论为 FAIL")
+    if judge_invalid:
+        # v2.1.0-r4：评审无效时不把评审原文（problems/why/comment）带回 issues，避免写稿方照抄替写句
+        issues = [
+            "评审无效（需重跑评审，非日报不合格）：评审输出在 "
+            + "、".join(rewrite_leaks)
+            + " 中给出了可直接照抄的改写句，违背「评审与写作解耦」原则。"
+            "无需改动日报正文，请直接重跑独立评审；本次评审原文不回传。",
+        ]
+        advisories = []
+        passed = False
     return {"pass": passed, "judge_invalid": judge_invalid,
             "issues": [] if passed else issues, "advisories": advisories, "scores": scores,
             "flagged": flagged, "skipped": skipped, "stated_verdict": stated, "gates": gates}

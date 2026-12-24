@@ -21,34 +21,101 @@ OFF_TOPIC_SYNONYMS = ("无关", "不相关", "无关联", "弱相关", "硬串",
 
 # v2.1.0-r3：评审与写作解耦——拦截可照抄替写句；排除描述作者已改结果的复审确认语
 JUDGE_REWRITE_RE = re.compile(
-    r"(?:"
+    r"(?P<verb>"
     r"(?:改为|改成|改写为|改写成|替换成|替换为|换成|重写为|重写成|"
     r"可改为|可改成|可写成|可以写成|建议改为|建议改成|建议改写为|建议写成|建议写作|建议表述为|"
     r"不妨改成|不妨改为|直接写成|可以直接用|可直接用|示范|参考改写|参考写法|改句|写成)"
     r"\s*(?:[^「『\"“：:\n]{0,8})?\s*[：:「『\"“]"
-    r"|"
-    r"(?:例如|比如|譬如)\s*[「『\"“]"
     r")"
+    r"|"
+    r"(?P<eg>例如|比如|譬如)\s*[「『\"“]"
 )
 
-# 复审确认语：描述「作者/原文/他已经改成了……」不算替写
-_PAST_CONFIRM_PREFIX_RE = re.compile(
-    # 「作者/他已把…改成」或「原文已写成」——主语与改写动词紧邻，避免「他的处境，例如『…』」误排
-    r"(?:作者|原文|他|她|读者|正文|本轮|这轮|日报).{0,12}(?:已|已经)?把.{0,16}$"
-    r"|(?:已|已经)$"
-    r"|(?:作者|原文|本轮|这轮).{0,8}(?:已|已经)$"
+# v2.1.0-r4：确认语判定只看当前分句（逗号也算分句边界），且必须有完成态、同一分句内没有建议/情态词
+_CLAUSE_BOUNDARY_RE = re.compile(r"[。！？!?;；\n，,]")
+_DONE_MARKER_RE = re.compile(r"确已|已")  # 「已」同时覆盖 已经/本轮已/这轮已/这版已/已将/已把
+_SUGGEST_CUE_RE = re.compile(
+    r"建议|可以|应该|应当|应(?!用)|不妨|需要|必须|须|最好|请|试试|试着|改一下|不如|换成|可"
 )
+# 无「已」的转述式过去：主语 + 把/将 + …改成「…」，且同一句后文有回顾性确认
+_NARRATIVE_BA_RE = re.compile(r"(?:作者|原文|他|她|读者|正文|日报|本轮|这轮|这版|上一轮|第二轮|第[一二三四五六七八九十\d]+轮)")
+_RETRO_CUE_RE = re.compile(
+    r"这是他的决定|这是她的决定|他的决定|她的决定|转述即可|处理得当|归属|正确|无误|一致|"
+    r"得当|恰当|合理|准确|符合|已"
+)
+_ROUND_LABEL_RE = re.compile(r"上一轮|上轮|第二轮|第三轮|第[一二三四五六七八九十\d]+轮|本轮|这轮|这版")
+# 「例如/比如」引用已有原话的线索
+_QUOTE_REF_BEFORE_RE = re.compile(r"原话|原文|引用|引了|写道|写到|写下|写的|提到|提及|说过|说到|说的|记录|记下|摘")
+# 「第2句」「S14」只有紧挨在「例如/比如」前面时才算指代稿中已有句子（句首编号标签如「S25：…，例如」不算）
+_QUOTE_REF_LOC_RE = re.compile(r"(?:第\s*\d+\s*句|S\d+)\s*(?:里|中|的|原文)?\s*$")
+_QUOTE_REF_AFTER_RE = re.compile(r"原话|原文|引用|他的话|她的话|他自己|写下|提到")
+_REPLACE_LEAD_RE = re.compile(r"写|改|换|落点|表述|表达|措辞|润色|调整|方向")
 
 
-def _is_past_tense_confirmation(text: str, match_start: int) -> bool:
-    """匹配点之前若在叙述作者/原文已完成的修改，则不算替写泄漏。"""
-    prefix = text[max(0, match_start - 36):match_start]
-    return bool(_PAST_CONFIRM_PREFIX_RE.search(prefix))
+def _clause_before(text: str, pos: int) -> str:
+    left = text[:pos]
+    bounds = list(_CLAUSE_BOUNDARY_RE.finditer(left))
+    return left[bounds[-1].end():] if bounds else left
+
+
+def _prev_clause(text: str, pos: int) -> str:
+    left = text[:pos]
+    bounds = list(_CLAUSE_BOUNDARY_RE.finditer(left))
+    if not bounds:
+        return ""
+    end = bounds[-1].start()
+    prev = left[:end]
+    pb = list(_CLAUSE_BOUNDARY_RE.finditer(prev))
+    return prev[pb[-1].end():] if pb else prev
+
+
+def _rest_of_sentence(text: str, pos: int) -> str:
+    m = re.search(r"[。！？!?\n]", text[pos:])
+    return text[pos: pos + m.start()] if m else text[pos:]
+
+
+def _after_quote(text: str, pos: int) -> str:
+    """匹配点（含开引号）之后到对应闭引号之后的一小段。"""
+    tail = text[pos:]
+    m = re.search(r"[」』\"”]", tail[1:])
+    return tail[m.end() + 1: m.end() + 1 + 16] if m else tail
+
+
+def _is_past_tense_confirmation(text: str, match_start: int, match_end: int | None = None) -> bool:
+    """当前分句在叙述已完成的修改（或无建议语气地转述他/作者已做的改动）时，不算替写泄漏。"""
+    clause = _clause_before(text, match_start)
+    if _SUGGEST_CUE_RE.search(clause):
+        return False
+    if _DONE_MARKER_RE.search(clause):
+        return True
+    if _NARRATIVE_BA_RE.search(clause) and re.search(r"[把将]", clause):
+        rest = _rest_of_sentence(text, match_end if match_end is not None else match_start)
+        if _ROUND_LABEL_RE.search(clause) or _RETRO_CUE_RE.search(rest):
+            return True
+    return False
+
+
+def _is_existing_quote_reference(text: str, match: re.Match) -> bool:
+    """「例如/比如『…』」是在引用他的原话或稿中已有句子，而不是给替换句。"""
+    clause = _clause_before(text, match.start())
+    if _REPLACE_LEAD_RE.search(clause):
+        return False
+    if _QUOTE_REF_BEFORE_RE.search(clause) or _QUOTE_REF_LOC_RE.search(clause):
+        return True
+    prev = _prev_clause(text, match.start())
+    if prev and not _REPLACE_LEAD_RE.search(prev) and _QUOTE_REF_BEFORE_RE.search(prev):
+        return True
+    after = _after_quote(text, match.end())
+    return bool(_QUOTE_REF_AFTER_RE.search(after))
 
 
 def _text_has_rewrite_leak(text: str) -> bool:
     for match in JUDGE_REWRITE_RE.finditer(text):
-        if not _is_past_tense_confirmation(text, match.start()):
+        if match.group("eg"):
+            if not _is_existing_quote_reference(text, match):
+                return True
+            continue
+        if not _is_past_tense_confirmation(text, match.start(), match.end()):
             return True
     return False
 

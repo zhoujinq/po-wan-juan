@@ -404,5 +404,116 @@ class V210R3HardeningTests(unittest.TestCase):
         )
 
 
+class R4RewriteGateTests(unittest.TestCase):
+    """v2.1.0-r4：伪装成确认语的替写建议、正常确认语与原话引用、无效评审 issues 不回传原文。"""
+
+    DISGUISED = [
+        "建议作者把这里改成『先把节奏稳住』",
+        "应该把传闻改成『流出信息称』",
+        "作者应该把这里改成「先把节奏稳住」。",
+        "作者可以把传闻改成「流出信息称」。",
+        "他可以把这句改成「先把节奏稳住」。",
+        "建议他把这句改成「先把节奏稳住」。",
+        "作者不妨把这句改成「先把节奏稳住」。",
+        "作者需要把这句改成「先把节奏稳住」。",
+        "正文可以把这句改成「先把节奏稳住」。",
+        "日报应当把这句改成「先把节奏稳住」。",
+        "作者最好把这句改成「先把节奏稳住」。",
+        "他已把传闻改成『流出信息称』，但下一句建议改成『若属实』。",
+    ]
+
+    NORMAL = [
+        "S05：删掉查不到的时间关系，只保留他下午写下的原话。",
+        "上一轮指出的 S14 已改为「流出信息称」，本轮核对无误。",
+        "S14 已经改为「流出信息称」，与来源一致。",
+        "作者已把传闻改成「流出信息称」，归属正确。",
+        "作者已把传闻改成『流出信息称』，归属正确。",
+        "他把计划改成『十一点前定两个闹钟』，这是他的决定，转述即可。",
+        "已将原句改为『……』",
+        "改成了客观陈述",
+        "S03：第二段把三篇不相干文章硬串在一起，应收回到他当天自己的判断。",
+        "S01：首句按时间复述事件，方向是改成先下判断。",
+        "S02：这里不宜改成对他的要求，方向是转述他的决定。",
+        "建议改为围绕他当天的原话展开。",
+        "示范性的空话太多，信息增量不足。",
+        "原文已写成『流出信息称』，归属正确。",
+        "已将原句改为「流出信息称」。",
+        "作者已将原句改为「流出信息称」，与来源一致。",
+        "这一句已经改成了客观陈述。",
+        "本轮作者把 S14 改成「流出信息称」，归属已正确。",
+        "他在随笔里写道，例如「每次都是我先认错」，日报引用准确。",
+        "日报引用了他的原话，比如「节奏先稳住」，没有改写。",
+        "例如「每次都是我先认错」这句原话，日报没有引用，可以考虑。",
+        "第二轮他把「被当成首选方向」改成「若属实」，降了一档，处理得当。",
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        scripts = str(SKILL / "scripts")
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+        import v2_judge
+        cls.vj = v2_judge
+        cls.body = v16_support.three_layer_body(["001"])
+        cls.sentences = dv.judge_sentences(cls.body)
+        cls.good = json.loads(v16_support.pass_verdict(cls.sentences))
+
+    def _leak(self, text):
+        return bool(self.vj.find_judge_rewrite_leak({"problems": [text]}))
+
+    def test_r4_disguised_suggestions_all_caught(self):
+        missed = [t for t in self.DISGUISED if not self._leak(t)]
+        self.assertEqual(missed, [], missed)
+
+    def test_r4_normal_confirmations_and_quotes_not_flagged(self):
+        fp = [t for t in self.NORMAL if self._leak(t)]
+        self.assertEqual(fp, [], fp)
+
+    def test_r4_example_quote_reference_vs_replacement(self):
+        for cite in (
+            "比如原文里的「节奏先稳住」语气偏重。",
+            "例如他原话提到「节奏先稳住」，日报照录。",
+            "比如第2句「节奏先稳住」是他自己的说法。",
+        ):
+            self.assertFalse(self._leak(cite), cite)
+        for repl in (
+            "可以写成判断句，例如「先把节奏稳住」。",
+            "S25：接到实际处境再写，例如「你清单里『每次都是我先认错』正卡在第二步」",
+        ):
+            self.assertTrue(self._leak(repl), repl)
+
+    def test_r4_multi_clause_confirmation_does_not_mask_later_suggestion(self):
+        self.assertTrue(self._leak("作者已将原句改为「流出信息称」；下一句可以改成「若属实」。"))
+        self.assertTrue(self._leak("S14 已改为「流出信息称」。末句建议写成「先把节奏稳住」。"))
+
+    def test_r4_judge_invalid_issues_do_not_leak_rewrite(self):
+        secret = "先把节奏稳住再谈推进"
+        bad = dict(
+            self.good,
+            problems=[f"S01：首句只是复述。建议作者把这里改成『{secret}』"],
+            comment=f"整体可以，例如「{secret}」更好。",
+        )
+        bad["sentences"] = json.loads(json.dumps(self.good["sentences"]))
+        bad["sentences"][0]["ok"] = False
+        bad["sentences"][0]["issues"] = ["generic"]
+        bad["sentences"][0]["why"] = f"这里可以写成「{secret}」。"
+        res = dv.evaluate_verdict(bad, self.sentences, body=self.body)
+        self.assertTrue(res["judge_invalid"])
+        self.assertFalse(res["pass"])
+        joined = "\n".join(res["issues"])
+        self.assertNotIn(secret, joined)
+        self.assertNotIn("建议作者把这里改成", joined)
+        self.assertIn("problems[1]", joined)
+        self.assertIn("重跑", joined)
+        self.assertEqual(res["advisories"], [])
+
+    def test_r4_valid_fail_still_returns_problems(self):
+        bad = dict(self.good, verdict="FAIL", problems=["S01：首句按时间复述事件，方向是先下判断。"])
+        res = dv.evaluate_verdict(bad, self.sentences, body=self.body)
+        self.assertFalse(res["judge_invalid"])
+        self.assertTrue(any("首句按时间复述事件" in i for i in res["issues"]), res["issues"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -416,7 +416,7 @@ class JudgeTests(Fixture):
         record = powanjuan.record_judge(self.root, day, verdict, "同一模型", "同一模型")
         self.assertFalse(record["pass"])
         self.assertIn("独立评审", record["issues"][0])
-        record = powanjuan.record_judge(self.root, day, verdict, "评审模型", "撰写模型")
+        record = powanjuan.record_judge(self.root, day, verdict, "Kimi K3.1 Pro 高速", "MiniMax M4 高速")
         self.assertTrue(record["pass"])
         history = (self.root / "state" / f"judge-{DAY}-history.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(history), 2)
@@ -434,16 +434,16 @@ class JudgeTests(Fixture):
             flagged["problems"] = ["S02：补上中间推理"]
             return {"ok": True, "workdir": "x", "text": "```json\n" + json.dumps(flagged, ensure_ascii=False) + "\n```"}
 
-        args = SimpleNamespace(root=str(self.root), date=DAY, model="评审模型", writer_model="撰写模型")
+        args = SimpleNamespace(root=str(self.root), date=DAY, model="Kimi K3.1 Pro 高速", writer_model="MiniMax M4 高速")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = powanjuan.command_judge_run(args, runner=runner)
         result = json.loads(out.getvalue())
         self.assertEqual(code, 2)
         self.assertIn("-Model", seen["cmd"])
-        self.assertEqual(seen["cmd"][seen["cmd"].index("-Model") + 1], "评审模型")
+        self.assertEqual(seen["cmd"][seen["cmd"].index("-Model") + 1], "Kimi K3.1 Pro 高速")
         self.assertTrue(any(i.startswith("S02") for i in result["issues"]))
-        same = SimpleNamespace(root=str(self.root), date=DAY, model="模型A", writer_model="模型A")
+        same = SimpleNamespace(root=str(self.root), date=DAY, model="MiniMax M4 高速", writer_model="MiniMax M4 高速")
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(powanjuan.command_judge_run(same, runner=runner), 2)
 
@@ -461,7 +461,7 @@ class JudgeTests(Fixture):
         day = date.fromisoformat(DAY)
         failing = json.loads(v16_support.pass_verdict(self.sentences()))
         failing["sentences"][0].update(ok=False, issues=["speculation"], why="揣测动机")
-        powanjuan.record_judge(self.root, day, json.dumps(failing, ensure_ascii=False), "评审模型", "撰写模型")
+        powanjuan.record_judge(self.root, day, json.dumps(failing, ensure_ascii=False), "Kimi K3.1 Pro 高速", "MiniMax M4 高速")
         code, result = self.finish()
         self.assertIn("judge_failed", rules(result))
         v16_support.judge_pass(powanjuan, self.root, DAY)

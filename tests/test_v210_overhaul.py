@@ -257,7 +257,7 @@ class V210LeanAndSyncTests(unittest.TestCase):
     def test_skill_md_and_standard_are_lean_and_clean(self):
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8-sig")
         std = (SKILL / "references" / "coach-writing-standard.md").read_text(encoding="utf-8-sig")
-        self.assertIn("# 破万卷（v2.1.0）", skill)
+        self.assertRegex(skill, r"# 破万卷（v2\.\d+\.\d+）")
         self.assertIn("候选判断", skill)
         self.assertIn("懂他的同行朋友", skill)
         self.assertIn("他为什么转这条", skill)

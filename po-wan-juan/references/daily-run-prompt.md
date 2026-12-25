@@ -2,7 +2,7 @@
 
 破万卷：这是今天的聊天记录。日期 {{DATE}}；zip 是我在这条消息之前发给你的微信导出，路径从上一条消息里取；数据目录：{{DATA_ROOT}}。
 
-请先完整读 {{SKILL_DIR}}\SKILL.md 的「每日流程」，照着从 run-daily 做到 finish-daily 通过：notes-run 逐篇写笔记，动笔前在 state/mainline-{{DATE}}.md 做 3 个候选判断对比并定单主线，再写三层日报，过 validate-daily --strict 和独立评审（judge-run，评审要用和你不同的模型，且只判问题不替写改句）。
+请先完整读 {{SKILL_DIR}}\SKILL.md 的「每日流程」，照着从 run-daily 做到 finish-daily 通过：notes-run 逐篇写笔记，动笔前在 state/mainline-{{DATE}}.md 做 3 个候选判断对比并定单主线，再写三层日报，过 validate-daily --strict 和独立评审（judge-run：撰写默认 MiniMax M4 高速，独立评审换模型时用 Kimi K3.1 Pro 高速；豆包只许这两个，禁止 DeepSeek；只判问题不替写改句）。
 
 视频默认不解析，条目如实标「视频未解析」；只有我在这条或上一条消息说「解析视频」才解析。图要真的看过再写；没读到的不编造；聊天原文和日报只留本机、不上传。
 carrier: "贴图" —— 聊天里的 [图片] 消息按贴图处理：须看图（OCR + 画面理解）后再写，未看全不得交付。

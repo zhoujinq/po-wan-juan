@@ -1,5 +1,6 @@
 import http.server
 import json
+import re
 import os
 import socket
 import subprocess
@@ -125,7 +126,12 @@ class ReminderPromptTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8-sig")
         self.assertIn("[string]$Time = '22:00'", text)
         self.assertIn("$TaskName = '破万卷-每日投喂提醒'", text)
-        self.assertIn("$ScriptVersion = '2.0.0'", text)
+        # 版本号跟脚本走，避免再写死旧号
+        m = re.search(r"\$ScriptVersion\s*=\s*'([^']+)'", text)
+        self.assertIsNotNone(m, "windows-reminder.ps1 缺少 $ScriptVersion")
+        self.assertRegex(m.group(1), r"^\d+\.\d+\.\d+$")
+        self.assertIn(f"$ScriptVersion = '{m.group(1)}'", text)
+
 
     def test_port_check_only_outputs_json_without_side_effects(self):
         with socket.socket() as sock:

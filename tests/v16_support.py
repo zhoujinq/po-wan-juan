@@ -101,7 +101,7 @@ def judge_pass(powanjuan, root: Path, day_text: str):
     day = date.fromisoformat(day_text)
     dv = powanjuan.daily_v16()
     body = powanjuan._daily_body(root, day)
-    return powanjuan.record_judge(root, day, pass_verdict(dv.judge_sentences(body)), "虚构评审模型", "虚构撰写模型")
+    return powanjuan.record_judge(root, day, pass_verdict(dv.judge_sentences(body)), "Kimi K3.1 Pro 高速", "MiniMax M4 高速")
 
 
 def make_deliverable(powanjuan, root: Path, daily: Path, day_text: str, summary=SUMMARY):

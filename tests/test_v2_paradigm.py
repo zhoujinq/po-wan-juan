@@ -182,7 +182,7 @@ class StrictFailClosedAndCandidateTests(unittest.TestCase):
         body_v1, _ = powanjuan.split_daily_body(official.read_text(encoding="utf-8"))
         rec1 = powanjuan.record_judge(
             self.root, DAY_OBJ, v16_support.pass_verdict(dv.judge_sentences(body_v1)),
-            "评审模型甲", "撰写模型乙",
+            "Kimi K3.1 Pro 高速", "MiniMax M4 高速",
         )
         self.assertTrue(rec1["pass"])
         legacy_before = (self.root / "state" / f"judge-{DAY}.json").read_text(encoding="utf-8")
@@ -206,7 +206,7 @@ class StrictFailClosedAndCandidateTests(unittest.TestCase):
         code_r, res_r = call(
             powanjuan.command_judge_record,
             root=str(self.root), date=DAY, file=str(cand),
-            verdict_file=str(verdict_file), judge_model="评审模型甲", writer_model="撰写模型乙",
+            verdict_file=str(verdict_file), judge_model="Kimi K3.1 Pro 高速", writer_model="MiniMax M4 高速",
         )
         self.assertEqual(code_r, 0)
         self.assertTrue(res_r["is_candidate"])
@@ -379,7 +379,7 @@ class JudgeV2Tests(unittest.TestCase):
             verdict1["sentences"][1]["why"] = "引用归属混淆"
             verdict1["problems"] = ["S02：修正引用归属"]
             rec1 = powanjuan.record_judge(
-                root, DAY_OBJ, json.dumps(verdict1, ensure_ascii=False), "评审模型甲", "撰写模型乙",
+                root, DAY_OBJ, json.dumps(verdict1, ensure_ascii=False), "Kimi K3.1 Pro 高速", "MiniMax M4 高速",
             )
             self.assertFalse(rec1["pass"])
             self.assertEqual(rec1["issue_category"], "fact_or_attribution")
@@ -433,7 +433,7 @@ class V201TimingPopupAndPureImageTests(unittest.TestCase):
             daily.write_text(make_valid_daily(summary_text), encoding="utf-8")
             body, _ = powanjuan.split_daily_body(daily.read_text(encoding="utf-8"))
             sents = dv.judge_sentences(body)
-            powanjuan.record_judge(root, DAY_OBJ, v16_support.pass_verdict(sents), "评审模型A", "撰写模型B")
+            powanjuan.record_judge(root, DAY_OBJ, v16_support.pass_verdict(sents), "Kimi K3.1 Pro 高速", "MiniMax M4 高速")
 
             code, fin = call(powanjuan.command_finish_daily, root=str(root), date=DAY, limit=powanjuan.DAILY_LIMIT, no_popup=True)
             self.assertEqual(code, 0, fin)
@@ -505,16 +505,16 @@ class V201TimingPopupAndPureImageTests(unittest.TestCase):
 class V2DocsAndPopupConsistencyTests(unittest.TestCase):
     def test_run_card_and_docs_aligned_to_v202(self):
         card = powanjuan.render_daily_run_card(day=DAY_OBJ)
-        self.assertIn("# 破万卷 · 今日执行卡（v2.1.0）", card)
+        self.assertIn("# 破万卷 · 今日执行卡（v2.1.1）", card)
         self.assertIn("控制在 350–400 字左右", card)
         self.assertIn("严禁凭空替我派任务", card)
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.1.0", skill)
+        self.assertIn("v2.1.1", skill)
         self.assertIn("validate-daily --file", skill)
         self.assertIn("promote-daily", skill)
         self.assertIn("95%", skill)
         std = (SKILL / "references" / "coach-writing-standard.md").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.1.0", std)
+        self.assertIn("v2.1.1", std)
         self.assertIn("95%", std)
 
 

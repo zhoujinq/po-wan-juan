@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v2.1.0：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
+"""破万卷 v2.1.1：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 450  # v2.0.1：极端上限硬门（>450 拦截）；偏好区间 350–400 字仅作软提示
 DAILY_HARD_MIN = 300  # v2.0.1：极端下限硬门（<300 拦截）
@@ -1280,7 +1280,10 @@ def judge_file(root: Path, day: date) -> Path:
 
 
 def judge_gate_violations(root: Path, day: date, body: str) -> list[dict]:
-    """独立评审门控：按 (day, body_sha) 优先读取独立评审记录，兼容旧 state/judge-<day>.json。"""
+    """独立评审门控：按 (day, body_sha) 优先读取独立评审记录，兼容旧 state/judge-<day>.json。
+
+    v2.1.1：禁用模型（如 DeepSeek）的通过记录不算数；评审模型必须在允许名单且与撰写模型不同。
+    """
     dv = daily_v16()
     vc = v2_candidates()
     sha = dv.body_sha(body)
@@ -1293,6 +1296,23 @@ def judge_gate_violations(root: Path, day: date, body: str) -> list[dict]:
     if record.get("body_sha") != sha:
         return [{"rule": "judge_stale", "position": 0,
                  "hint": "评审针对的是改写前的正文：正文改过就要重跑 judge-run。"}]
+    judge_model = normalize_doubao_model(record.get("judge_model"))
+    writer_model = normalize_doubao_model(record.get("writer_model"))
+    if judge_model not in ALLOWED_DOUBAO_MODELS:
+        return [{"rule": "judge_model_forbidden", "position": 0,
+                 "hint": (
+                     f"评审模型「{judge_model or '（空）'}」不在允许名单，finish 不认这次通过。"
+                     f"豆包只许 {', '.join(sorted(ALLOWED_DOUBAO_MODELS))}；"
+                     f"撰写用 {DEFAULT_WRITER_MODEL}，独立评审用 {DEFAULT_JUDGE_MODEL}。请重跑 judge-run。"
+                 ),
+                 "judge_model": judge_model}]
+    if not judge_model or judge_model.lower() == writer_model.lower():
+        return [{"rule": "judge_not_independent", "position": 0,
+                 "hint": (
+                     f"独立评审要求评审模型与撰写模型不同（当前评审={judge_model or '（空）'}，"
+                     f"撰写={writer_model or '（空）'}）。请用 --model {DEFAULT_JUDGE_MODEL} "
+                     f"--writer-model {DEFAULT_WRITER_MODEL} 重跑 judge-run。"
+                 )}]
     if not record.get("pass"):
         issues = record.get("issues") or []
         return [{"rule": "judge_failed", "position": 0,
@@ -3400,6 +3420,29 @@ def command_promote_daily(args: argparse.Namespace) -> int:
     return 0
 
 
+# v2.1.1：豆包 CLI 只允许这两个模型；默认撰写 MiniMax M4 高速，独立评审换模型时用 Kimi K3.1 Pro 高速。
+ALLOWED_DOUBAO_MODELS = frozenset({"MiniMax M4 高速", "Kimi K3.1 Pro 高速"})
+DEFAULT_WRITER_MODEL = "MiniMax M4 高速"
+DEFAULT_JUDGE_MODEL = "Kimi K3.1 Pro 高速"
+
+
+def normalize_doubao_model(name: str | None) -> str:
+    return (name or "").strip()
+
+
+def assert_allowed_doubao_model(name: str, *, role: str = "model") -> str:
+    """名单外的模型名直接拒绝，避免交接单再指定 DeepSeek 等。"""
+    model = normalize_doubao_model(name)
+    if not model:
+        raise ValueError(f"{role} 不能为空：豆包只允许 {', '.join(sorted(ALLOWED_DOUBAO_MODELS))}。")
+    if model not in ALLOWED_DOUBAO_MODELS:
+        raise ValueError(
+            f"{role}「{model}」不在允许名单。豆包 CLI 只许：{', '.join(sorted(ALLOWED_DOUBAO_MODELS))}；"
+            f"默认撰写用 {DEFAULT_WRITER_MODEL}，独立评审换模型时用 {DEFAULT_JUDGE_MODEL}。禁止 DeepSeek。"
+        )
+    return model
+
+
 JUDGE_DEFAULTS = {"dispatch": DOUBAO_DISPATCH_DEFAULT, "model": "", "writer_model": "", "effort": "max",
                   "timeout_sec": 1800, "notes_workers": 5}
 
@@ -3438,7 +3481,8 @@ def parse_dispatch_stdout(raw: bytes) -> dict:
 def doubao_dispatch(settings: dict, project: str, task: str, prompt: str, model: str | None = None,
                     runner=None) -> dict:
     """调用本机豆包工作 CLI 派活脚本；返回 {ok, workdir, result_md, text, raw}。
-    遥测报错时 ok 可能为 false 但活已干完：以 workdir/result.md 实际产出为准。"""
+    遥测报错时 ok 可能为 false 但活已干完：以 workdir/result.md 实际产出为准。
+    v2.1.1：显式传入的 model 必须在 ALLOWED_DOUBAO_MODELS 内。"""
     script = str(settings.get("dispatch") or os.environ.get("PWJ_DOUBAO_DISPATCH") or DOUBAO_DISPATCH_DEFAULT)
     if not script and runner is None:
         return {"ok": False, "workdir": None, "result_md": None, "text": "", "exit_code": None,
@@ -3447,6 +3491,11 @@ def doubao_dispatch(settings: dict, project: str, task: str, prompt: str, model:
            "-Project", project, "-Task", task, "-TimeoutSec", str(int(settings.get("timeout_sec") or 1800)),
            "-Prompt", prompt]
     if model:
+        try:
+            model = assert_allowed_doubao_model(model, role="豆包模型")
+        except ValueError as exc:
+            return {"ok": False, "workdir": None, "result_md": None, "text": "", "exit_code": None,
+                    "error": str(exc)}
         cmd += ["-Model", model]
         if settings.get("effort"):
             cmd += ["-Effort", str(settings["effort"])]
@@ -3752,11 +3801,19 @@ def command_judge_run(args: argparse.Namespace, runner=None) -> int:
     inferred_day = v2_candidates().parse_day_from_filename(Path(explicit_file)) if explicit_file else None
     day = parse_day(args.date, root) if args.date else (inferred_day or parse_day(None, root))
     settings = v16_settings(root)
-    judge_model = args.model or settings.get("model") or ""
-    writer_model = args.writer_model or settings.get("writer_model") or ""
-    if not judge_model or judge_model.strip().lower() == writer_model.strip().lower():
-        emit({"ok": False, "error": "独立评审要用与撰写不同的模型：用 --model 指定评审模型、--writer-model 写明撰写模型"
-              "（或写进 config.json 的 v16.model / v16.writer_model）。"})
+    judge_model = args.model or settings.get("model") or DEFAULT_JUDGE_MODEL
+    writer_model = args.writer_model or settings.get("writer_model") or DEFAULT_WRITER_MODEL
+    try:
+        judge_model = assert_allowed_doubao_model(judge_model, role="评审模型")
+        writer_model = assert_allowed_doubao_model(writer_model, role="撰写模型")
+    except ValueError as exc:
+        emit({"ok": False, "error": str(exc)})
+        return 2
+    if judge_model.strip().lower() == writer_model.strip().lower():
+        emit({"ok": False, "error": (
+            "独立评审要用与撰写不同的模型：撰写默认 MiniMax M4 高速，评审请用 Kimi K3.1 Pro 高速"
+            "（--model / --writer-model，或 config.json 的 v16.model / v16.writer_model）。"
+        )})
         return 2
     prompt_file, sentences, sha = write_judge_prompt(root, day, file_path=explicit_file)
     prompt = (f"你是独立评审。请完整阅读 {prompt_file} ，严格按其中的评分标准逐句评审，"

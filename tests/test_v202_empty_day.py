@@ -174,18 +174,18 @@ class EmptyDayNoMergeTests(unittest.TestCase):
 
 class V202RunCardSyncTests(unittest.TestCase):
     def test_versions_are_v202(self):
-        self.assertEqual(powanjuan.VERSION, "2.1.0")
+        self.assertEqual(powanjuan.VERSION, "2.1.1")
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8-sig")
-        self.assertIn("# 破万卷（v2.1.0）", skill)
+        self.assertIn("# 破万卷（v2.1.1）", skill)
         rem = (SCRIPTS / "windows-reminder.ps1").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.1.0", rem.splitlines()[0])
-        self.assertIn("$ScriptVersion = '2.1.0'", rem)
+        self.assertIn("v2.1.1", rem.splitlines()[0])
+        self.assertIn("$ScriptVersion = '2.1.1'", rem)
         show = (SCRIPTS / "show-result.ps1").read_text(encoding="utf-8-sig")
-        self.assertIn("v2.1.0", show.splitlines()[0])
+        self.assertIn("v2.1.1", show.splitlines()[0])
 
     def test_run_card_mentions_tie_tu_carrier_and_empty_day(self):
         card = powanjuan.render_daily_run_card(day=DAY)
-        self.assertIn("# 破万卷 · 今日执行卡（v2.1.0）", card)
+        self.assertIn("# 破万卷 · 今日执行卡（v2.1.1）", card)
         self.assertIn('carrier: "贴图"', card)
         self.assertIn(EMPTY_MARK, card)
         self.assertIn("一日一档", card)

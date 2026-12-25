@@ -646,6 +646,9 @@ def judge_sentences(body: str) -> list[dict]:
 
     今日摘要的 paragraph 按「空行分隔的自然段」编号（与评审提示词「自然段」一致），
     不把标题行、作者行算进段数。
+
+    v2.1.1：句末「。〔编号〕」被句号切开后，编号碎片去掉〔〕后不足 4 字会被丢掉，
+    评审看不到来源编号。把纯编号（或编号+空白）碎片贴回上一句再编号。
     """
     layers = parse_layers(body)
     out: list[dict] = []
@@ -656,8 +659,16 @@ def judge_sentences(body: str) -> list[dict]:
         else:
             chunk_rows = [(idx, para) for idx, para in enumerate(summary_natural_paragraphs(text), 1)]
         for para_idx, chunk in chunk_rows:
-            for sentence in SENTENCE_SPLIT_RE.split(chunk):
-                sentence = sentence.strip()
+            pieces = [p.strip() for p in SENTENCE_SPLIT_RE.split(chunk) if p.strip()]
+            merged: list[str] = []
+            for piece in pieces:
+                # 纯来源编号碎片：去掉〔编号〕后几乎没有正文 → 贴回上一句
+                without_ref = SOURCE_REF_RE.sub("", piece).strip()
+                if merged and compact_len(without_ref) < 4 and SOURCE_REF_RE.search(piece):
+                    merged[-1] = f"{merged[-1]}{piece}"
+                else:
+                    merged.append(piece)
+            for sentence in merged:
                 if compact_len(SOURCE_REF_RE.sub("", sentence)) >= 4:
                     item = {"sid": f"S{len(out) + 1:02d}", "layer": layer, "text": sentence}
                     if para_idx is not None:

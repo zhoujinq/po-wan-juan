@@ -791,7 +791,20 @@ def build_judge_prompt(body: str, profile: dict, notes_text: str, own_words: str
         own_words=own_words or "（当天没有他自己的随笔）",
         examples=examples or DEFAULT_JUDGE_EXAMPLES,
     )
-    additions = [vj.GAINS_RUBRIC_ADDENDUM, vj.V210_JUDGE_ADDENDUM]
+    expected_paras = _expected_summary_paragraph_count(sentences, body=body)
+    if expected_paras > 0:
+        additions = [
+            (
+                f"## 今日摘要自然段数（硬约束）" + chr(10)
+                + f"今日摘要按空行分隔共 **{expected_paras}** 个自然段（段号 1..{expected_paras}）。"
+                + f"paragraph_mainlines 必须恰好 {expected_paras} 条，且 paragraph 覆盖 1..{expected_paras}；"
+                + "不要把句子编号 S01/S02 当成段号，也不要把两句并成一段少报。"
+            ),
+            vj.GAINS_RUBRIC_ADDENDUM,
+            vj.V210_JUDGE_ADDENDUM,
+        ]
+    else:
+        additions = [vj.GAINS_RUBRIC_ADDENDUM, vj.V210_JUDGE_ADDENDUM]
     anti_flip = vj.build_anti_flip_section(prev_record, sentences)
     if anti_flip:
         additions.append(anti_flip)

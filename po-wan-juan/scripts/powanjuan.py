@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v2.1.1：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
+"""破万卷 v2.1.2：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 450  # v2.0.1：极端上限硬门（>450 拦截）；偏好区间 350–400 字仅作软提示
 DAILY_HARD_MIN = 300  # v2.0.1：极端下限硬门（<300 拦截）

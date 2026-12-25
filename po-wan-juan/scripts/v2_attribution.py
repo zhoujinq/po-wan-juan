@@ -22,6 +22,19 @@ SELF_EXPERIENCE_RE = re.compile(
 )
 QUOTE_MARKER_RE = re.compile(r"(?:引用|摘录|出自|转引|破折号后|原话出自|书摘|作者|别人的|他人|格言|观点出自|方法出自|文章里|来源)")
 
+# v2.1.2：防止随笔笔记给用户原话贴审计/降级标签（上游污染会反向卡住独立评审）
+USER_NOTE_DOWNGRADE_RE = re.compile(
+    r"(?:"
+    r"待验证(?:的)?(?:本人)?(?:判断|结论|假设|观点|说法)"
+    r"|降级(?:成|为)待验证"
+    r"|(?:只能|只可)当(?:作)?待验证"
+    r"|不能当(?:作)?结论(?:引用|用|使用)?"
+    r"|不是(?:已经)?(?:核过|验证|核实)(?:过)?的结论"
+    r"|只是(?:一条|一个)?(?:个人)?(?:主观)?(?:断言|臆断|猜测)"
+    r"|(?:整条|材料里)?(?:没有|缺乏|缺少)(?:给出)?(?:依据|支撑|数据支撑|对比对象|比较口径)"
+    r")"
+)
+
 
 def split_dash_attribution(text: str) -> dict:
     """按破折号拆分用户随笔为 own_words（本人原话）与 quoted_text（破折号后引用）。"""
@@ -91,12 +104,31 @@ def validate_note_attribution(note: dict, extract: dict | None = None) -> list[s
         elif s == "mixed" and not quoted_text:
             problems.append("speaker_attribution 为 mixed 时必须填写 quoted_text（破折号后的引用）")
 
-    if not isinstance(extract, dict):
-        return problems
+    is_user_note = False
+    raw_text = ""
+    if isinstance(extract, dict):
+        status = str(extract.get("status") or "")
+        raw_text = str(extract.get("text") or "").strip()
+        is_user_note = status.startswith("用户原文") and bool(raw_text)
+    elif str(speaker or "").strip() == "self" and str(note.get("title") or "").strip() == "随笔":
+        is_user_note = True
+        raw_text = own_words
 
-    status = str(extract.get("status") or "")
-    raw_text = str(extract.get("text") or "").strip()
-    if not status.startswith("用户原文") or not raw_text:
+    if is_user_note:
+        check_fields = [
+            str(note.get("gist") or ""),
+            *[str(p) for p in (note.get("points") or [])],
+            str(note.get("use_for_you") or ""),
+        ]
+        for text in check_fields:
+            m = USER_NOTE_DOWNGRADE_RE.search(text)
+            if m and m.group(0) not in raw_text:
+                problems.append(
+                    f"随笔笔记对用户原话使用了审计/降级口吻（「{m.group(0)}」），请只如实转述原话与上下文"
+                )
+                break
+
+    if not isinstance(extract, dict) or not is_user_note:
         return problems
 
     split = split_dash_attribution(raw_text)

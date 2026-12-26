@@ -200,7 +200,7 @@ python -m unittest discover -s tests -v
 
 ```text
 .
-├── index.html                 # GitHub Pages 公开入口（v2.1.0）；无后端、无外部运行依赖
+├── index.html                 # GitHub Pages 公开入口（v2.1.2）；无后端、无外部运行依赖
 ├── 破万卷.html                # 初始介绍页原稿，保留作历史记录
 ├── po-wan-juan/               # 可安装的完整 Skill
 │   ├── SKILL.md               # 产品主路径：选择加入 → zip 投喂 → 去重 → 消化 → 日摘/记忆/档案

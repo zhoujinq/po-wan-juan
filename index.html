@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="破万卷公开演示：Agent 先读一百条，你保留一篇亲读与最终判断。所有示例均为虚构，个人数据只保存在本地。">
-  <meta name="version" content="0.2.3">
-  <title>破万卷 v2.1.0 · Agent 先读，人做判断</title>
+  <meta name="version" content="2.1.2">
+  <title>破万卷 v2.1.2 · Agent 先读，人做判断</title>
   <link rel="icon" href="data:,">
   <style>
     :root {
@@ -24,6 +24,7 @@
 
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
+    section[id] { scroll-margin-top: 84px; }
     body {
       margin: 0;
       background: var(--paper);
@@ -325,9 +326,9 @@
             <span class="mono">2026-11-19 / 22:00</span>
           </div>
           <div class="demo-tabs" role="tablist" aria-label="阅读流程演示">
-            <button class="demo-tab" id="tab-raw" role="tab" aria-selected="true" aria-controls="panel-raw" data-demo="raw">原始投喂</button>
-            <button class="demo-tab" id="tab-daily" role="tab" aria-selected="false" aria-controls="panel-daily" data-demo="daily" tabindex="-1">今日日摘</button>
-            <button class="demo-tab" id="tab-weekly" role="tab" aria-selected="false" aria-controls="panel-weekly" data-demo="weekly" tabindex="-1">本周亲读</button>
+            <button class="demo-tab" id="tab-raw" type="button" role="tab" aria-selected="true" aria-controls="panel-raw" data-demo="raw">原始投喂</button>
+            <button class="demo-tab" id="tab-daily" type="button" role="tab" aria-selected="false" aria-controls="panel-daily" data-demo="daily" tabindex="-1">今日日摘</button>
+            <button class="demo-tab" id="tab-weekly" type="button" role="tab" aria-selected="false" aria-controls="panel-weekly" data-demo="weekly" tabindex="-1">本周亲读</button>
           </div>
 
           <section class="demo-panel" id="panel-raw" role="tabpanel" aria-labelledby="tab-raw">
@@ -420,10 +421,10 @@
         </div>
         <div class="profile-grid">
           <div class="file-list" role="tablist" aria-label="个人档案示例">
-            <button class="file-button" id="file-tab-self" role="tab" aria-selected="true" aria-controls="file-self" data-file="self"><span>我是谁</span><span>SELF.MD</span></button>
-            <button class="file-button" id="file-tab-goals" role="tab" aria-selected="false" aria-controls="file-goals" data-file="goals" tabindex="-1"><span>目标与主题</span><span>GOALS.MD</span></button>
-            <button class="file-button" id="file-tab-preferences" role="tab" aria-selected="false" aria-controls="file-preferences" data-file="preferences" tabindex="-1"><span>已确认偏好</span><span>RULES.MD</span></button>
-            <button class="file-button" id="file-tab-evaluation" role="tab" aria-selected="false" aria-controls="file-evaluation" data-file="evaluation" tabindex="-1"><span>好坏评测集</span><span>EVAL.JSONL</span></button>
+            <button class="file-button" id="file-tab-self" type="button" role="tab" aria-selected="true" aria-controls="file-self" data-file="self"><span>我是谁</span><span>SELF.MD</span></button>
+            <button class="file-button" id="file-tab-goals" type="button" role="tab" aria-selected="false" aria-controls="file-goals" data-file="goals" tabindex="-1"><span>目标与主题</span><span>GOALS.MD</span></button>
+            <button class="file-button" id="file-tab-preferences" type="button" role="tab" aria-selected="false" aria-controls="file-preferences" data-file="preferences" tabindex="-1"><span>已确认偏好</span><span>RULES.MD</span></button>
+            <button class="file-button" id="file-tab-evaluation" type="button" role="tab" aria-selected="false" aria-controls="file-evaluation" data-file="evaluation" tabindex="-1"><span>好坏评测集</span><span>EVAL.JSONL</span></button>
             <p class="file-note">另设 memory/ 候选区。未经本人确认的推测，不会混入核心档案。</p>
           </div>
 
@@ -563,24 +564,27 @@
         document.querySelectorAll('.demo-panel').forEach(panel => {
           panel.hidden = panel.id !== `panel-${name}`;
         });
-        demoCaption.textContent = demoCaptions[name];
-        demoNext.textContent = demoButtons[name];
+        if (demoCaption) demoCaption.textContent = demoCaptions[name];
+        if (demoNext) demoNext.textContent = demoButtons[name];
       }
 
       demoTabs.forEach((tab, index) => {
         tab.addEventListener('click', () => activateDemo(tab.dataset.demo));
         tab.addEventListener('keydown', event => {
-          if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
-          const offset = event.key === 'ArrowRight' ? 1 : -1;
-          const next = (index + offset + demoTabs.length) % demoTabs.length;
+          const next = event.key === 'Home' ? 0
+            : event.key === 'End' ? demoTabs.length - 1
+            : (index + (event.key === 'ArrowRight' ? 1 : -1) + demoTabs.length) % demoTabs.length;
           activateDemo(demoTabs[next].dataset.demo, true);
         });
       });
-      demoNext.addEventListener('click', () => {
-        const next = (demoOrder.indexOf(demoCurrent) + 1) % demoOrder.length;
-        activateDemo(demoOrder[next]);
-      });
+      if (demoNext) {
+        demoNext.addEventListener('click', () => {
+          const next = (demoOrder.indexOf(demoCurrent) + 1) % demoOrder.length;
+          activateDemo(demoOrder[next]);
+        });
+      }
 
       const fileTabs = [...document.querySelectorAll('[data-file]')];
       function activateFile(name, focus = false) {
@@ -597,10 +601,11 @@
       fileTabs.forEach((tab, index) => {
         tab.addEventListener('click', () => activateFile(tab.dataset.file));
         tab.addEventListener('keydown', event => {
-          if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+          if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
-          const forward = ['ArrowDown', 'ArrowRight'].includes(event.key);
-          const next = (index + (forward ? 1 : -1) + fileTabs.length) % fileTabs.length;
+          const next = event.key === 'Home' ? 0
+            : event.key === 'End' ? fileTabs.length - 1
+            : (index + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + fileTabs.length) % fileTabs.length;
           activateFile(fileTabs[next].dataset.file, true);
         });
       });
@@ -637,6 +642,7 @@
       document.querySelectorAll('[data-copy-target]').forEach(button => {
         button.addEventListener('click', () => {
           const source = document.getElementById(button.dataset.copyTarget);
+          if (!source) return;
           copyText(source.textContent.trim());
         });
       });

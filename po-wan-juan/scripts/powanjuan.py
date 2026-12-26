@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v2.1.2：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
+"""破万卷 v2.1.3：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "2.1.2"
+VERSION = "2.1.3"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 450  # v2.0.1：极端上限硬门（>450 拦截）；偏好区间 350–400 字仅作软提示
 DAILY_HARD_MIN = 300  # v2.0.1：极端下限硬门（<300 拦截）
@@ -3290,12 +3290,20 @@ def command_finish_daily(args: argparse.Namespace) -> int:
     is_candidate = daily_file != official_file
     give_up = bool(getattr(args, "give_up", False))
     no_popup = bool(getattr(args, "no_popup", False))
+    # v2.1.3：当天正式日报必须弹出「今日结果」窗；误传 --no-popup 时忽略它。
+    # 补跑历史日期、候选稿仍可用 --no-popup 静默收尾。
+    no_popup_ignored = no_popup and not is_candidate and day == parse_day(None, root)
+    if no_popup_ignored:
+        no_popup = False
 
     def _reject(payload: dict, violations=None, error: str | None = None) -> int:
         if give_up:
             message = fail_message(day, daily_file, violations, error=error)
             payload["popup"] = ({"method": "none", "shown": False, "title": FAIL_POPUP_TITLE, "message": message}
                                 if no_popup else show_fail_popup(message))
+            if no_popup_ignored:
+                payload["popup"]["no_popup_ignored"] = True
+                payload["popup"]["no_popup_ignored_reason"] = "当天正式日报必须弹出「今日结果」窗，已忽略 --no-popup"
         emit(payload)
         return 2
 
@@ -3365,8 +3373,11 @@ def command_finish_daily(args: argparse.Namespace) -> int:
     record_finish_timing(root, day, resolved_elapsed, finished_iso)
     _, summary = call_captured(command_daily_summary, root=str(root), date=day.isoformat(),
                                agent_seconds=resolved_elapsed, archive_dir=getattr(args, "archive_dir", None))
-    popup = {"method": "none", "shown": False, "message": result_message(summary)} if args.no_popup \
+    popup = {"method": "none", "shown": False, "message": result_message(summary)} if no_popup \
         else show_result_popup(summary, summary["summary_path"])
+    if no_popup_ignored:
+        popup["no_popup_ignored"] = True
+        popup["no_popup_ignored_reason"] = "当天正式日报必须弹出「今日结果」窗，已忽略 --no-popup"
     emit({"ok": True, "version": VERSION, "date": day.isoformat(), "daily": str(daily_file),
           "count_non_whitespace": validation.get("count_non_whitespace"),
           "elapsed_seconds": resolved_elapsed,
@@ -4108,7 +4119,7 @@ def build_parser() -> argparse.ArgumentParser:
     finish.add_argument("--limit", type=int, default=DAILY_LIMIT)
     finish.add_argument("--agent-seconds", type=float, default=None, help="端到端耗时（秒），含阅读与撰写")
     finish.add_argument("--archive-dir", help="落盘存档目录（覆盖 config.archive_dir）")
-    finish.add_argument("--no-popup", action="store_true", help="只验收与写摘要，不弹窗（测试/批处理）")
+    finish.add_argument("--no-popup", action="store_true", help="只验收与写摘要，不弹窗（仅补跑历史日期、候选稿、测试/批处理；当天正式日报会忽略它）")
     finish.add_argument("--give-up", action="store_true", help="仍不通过：不交付，但弹系统窗告知卡在哪条规则")
     finish.set_defaults(func=command_finish_daily)
 

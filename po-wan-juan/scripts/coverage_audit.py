@@ -49,9 +49,10 @@ def archive_dir_from_config(root: Path) -> Path:
     if config.is_file():
         try:
             data = json.loads(config.read_text(encoding="utf-8-sig"))
-            value = data.get("archive_dir")
-            if value:
-                return Path(value)
+            if isinstance(data, dict):
+                value = data.get("archive_dir")
+                if value:
+                    return Path(value)
         except (ValueError, OSError):
             pass
     return root.parent / "每日聊天记录落盘存档"
@@ -90,6 +91,8 @@ def scan_items(state_dir: Path) -> tuple[dict[date, set[date]], dict[date, int]]
                 item = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(item, dict):
+                continue
             day = norm_date(item.get("message_time") or item.get("time"))
             if day:
                 covered[day].add(file_day)
@@ -104,7 +107,11 @@ def scan_daily(daily_dir: Path) -> dict[date, list[str]]:
     for path in sorted(daily_dir.glob("*.md")):
         match = DAILY_RE.match(path.name)
         if match:
-            out[date.fromisoformat(match.group(1))].append(path.name)
+            try:
+                day_obj = date.fromisoformat(match.group(1))
+            except ValueError:
+                continue
+            out[day_obj].append(path.name)
     return out
 
 
@@ -127,6 +134,8 @@ def archived_zip_hashes(archive_dir: Path) -> tuple[set[str], set[str], set[str]
             try:
                 item = json.loads(line)
             except ValueError:
+                continue
+            if not isinstance(item, dict):
                 continue
             if item.get("zip_sha256"):
                 hashes.add(str(item["zip_sha256"]).lower())
@@ -152,7 +161,12 @@ def scan_unarchived_ready_zips(archive_dir: Path, since: date) -> list[dict]:
     unarchived: list[dict] = []
     for path in sorted(ready.glob("*/files/*.zip")):
         stamp = ZIP_DATE_RE.search(path.name)
-        day = date(int(stamp.group(1)), int(stamp.group(2)), int(stamp.group(3))) if stamp else None
+        day = None
+        if stamp:
+            try:
+                day = date(int(stamp.group(1)), int(stamp.group(2)), int(stamp.group(3)))
+            except ValueError:
+                day = None
         if day and day < since:
             continue
         if day and day.isoformat() in anchor_days:
@@ -191,8 +205,12 @@ def main(argv: list[str] | None = None) -> int:
     daily_days = scan_daily(root / "daily")
 
     all_days = set(archive_counts) | set(item_days) | set(daily_days)
-    start = date.fromisoformat(args.start) if args.start else (min(all_days) if all_days else date.today())
-    end = date.fromisoformat(args.end) if args.end else date.today()
+    try:
+        start = date.fromisoformat(args.start) if args.start else (min(all_days) if all_days else date.today())
+        end = date.fromisoformat(args.end) if args.end else date.today()
+    except ValueError as exc:
+        print(f"日期格式无效：{exc}（应为 YYYY-MM-DD）", file=sys.stderr)
+        return 2
     if end < start:
         print("结束日期早于起始日期", file=sys.stderr)
         return 2
@@ -206,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     unarchived_days = {d["day"] for d in unarchived if d.get("day")}
     rows: list[dict] = []
     missing: list[dict] = []
+    pwj_mod = None
     cursor = start
     while cursor <= end:
         key = cursor.isoformat()
@@ -220,13 +239,14 @@ def main(argv: list[str] | None = None) -> int:
             status.append("无聊天记录")
             if getattr(args, "fill_empty_days", False):
                 try:
-                    import importlib.util
-                    pwj_path = Path(__file__).resolve().parent / "powanjuan.py"
-                    spec = importlib.util.spec_from_file_location("pwj_empty", pwj_path)
-                    mod = importlib.util.module_from_spec(spec)
-                    assert spec.loader is not None
-                    spec.loader.exec_module(mod)
-                    mod.write_empty_day_daily(root, cursor)
+                    if pwj_mod is None:
+                        import importlib.util
+                        pwj_path = Path(__file__).resolve().parent / "powanjuan.py"
+                        spec = importlib.util.spec_from_file_location("pwj_empty", pwj_path)
+                        assert spec is not None and spec.loader is not None
+                        pwj_mod = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(pwj_mod)
+                    pwj_mod.write_empty_day_daily(root, cursor)
                     status.append("空日占位")
                 except Exception as exc:  # noqa: BLE001
                     status.append("缺空日占位")

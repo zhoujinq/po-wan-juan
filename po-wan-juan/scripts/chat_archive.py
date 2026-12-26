@@ -355,15 +355,26 @@ def _fmt_hhmm(dt: datetime) -> str:
 
 # ---- JSONL 读写 ----
 
+def _decode_chat_bytes(raw: bytes) -> str:
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def _read_jsonl(path: Path) -> list[dict]:
     records = []
     if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             if line.strip():
                 try:
-                    records.append(json.loads(line))
+                    item = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if isinstance(item, dict):
+                    records.append(item)
     return records
 
 
@@ -382,9 +393,13 @@ def load_key_store(archive_dir: Path) -> dict[str, dict]:
         key = record.get("k")
         if not key:
             continue
+        try:
+            count = int(record.get("n", 1))
+        except (TypeError, ValueError):
+            count = 1
         prior = store.get(key)
-        if prior is None or int(record.get("n", 1)) > prior["n"]:
-            store[key] = {"t": record.get("t", ""), "n": int(record.get("n", 1))}
+        if prior is None or count > prior["n"]:
+            store[key] = {"t": record.get("t", ""), "n": count}
     return store
 
 
@@ -501,7 +516,7 @@ def ingest_zip(zip_path: Path, archive_dir: Path, fallback_day: date | None = No
                 att_new += 1
                 continue
 
-            raw = payload.decode("utf-8-sig", errors="replace")
+            raw = _decode_chat_bytes(payload)
             fallback_identity = f"file:{Path(member).stem}"
             messages = parse_chat_file(raw, suffix, fallback_identity, anchor)
             timed = [m for m in messages if m["dt"] is not None]

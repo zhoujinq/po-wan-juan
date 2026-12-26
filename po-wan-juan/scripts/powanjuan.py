@@ -333,11 +333,23 @@ DAILY_LOOP_DEFAULTS = {
 }
 
 
+def _decode_text_bytes(raw: bytes) -> str:
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def load_config(root: Path) -> dict:
     config_file = root / "config.json"
     if not config_file.exists():
         raise FileNotFoundError(f"找不到 {config_file}，请先执行 init。")
-    return json.loads(config_file.read_text(encoding="utf-8"))
+    parsed = json.loads(config_file.read_text(encoding="utf-8-sig"))
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{config_file} 顶层必须是 JSON 对象。")
+    return parsed
 
 
 def save_config(root: Path, config: dict) -> None:
@@ -402,12 +414,14 @@ def command_stop_daily(args: argparse.Namespace) -> int:
 def read_jsonl(path: Path) -> list[dict]:
     records = []
     if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             if line.strip():
                 try:
-                    records.append(json.loads(line))
+                    item = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if isinstance(item, dict):
+                    records.append(item)
     return records
 
 
@@ -812,10 +826,10 @@ def command_ingest_zip(args: argparse.Namespace) -> int:
             continue  # 全部消息已存档：不重复拆条
         if entry and entry.get("archived_path"):
             # 以存档后的（仅新消息）文件为输入
-            raw = Path(entry["archived_path"]).read_text(encoding="utf-8-sig")
+            raw = _decode_text_bytes(Path(entry["archived_path"]).read_bytes())
             origin = entry["archived_path"]
         else:
-            raw = path.read_text(encoding="utf-8-sig")
+            raw = _decode_text_bytes(path.read_bytes())
             origin = str(path)
         text_files.append(rel)
         append_raw_record(root, day, raw, origin=origin)
@@ -1733,7 +1747,14 @@ def pending_image_files(entry: dict) -> list[str]:
 
 
 def extract_path(root: Path, day: date, item_id: str) -> Path:
-    return root / "memory" / "extracts" / day.isoformat() / f"{item_id}.json"
+    clean_id = str(item_id or "").strip()
+    if not clean_id or "/" in clean_id or "\\" in clean_id or ".." in clean_id:
+        raise ValueError(f"非法条目 ID：{item_id!r}")
+    base = (root / "memory" / "extracts" / day.isoformat()).resolve()
+    target = (base / f"{clean_id}.json").resolve()
+    if not target.is_relative_to(base):
+        raise ValueError(f"条目 ID 越界：{item_id!r}")
+    return target
 
 
 def write_extract(root: Path, day: date, item: dict, payload: dict) -> Path:
@@ -2425,9 +2446,11 @@ def load_day_extracts(root: Path, day: date) -> list[dict]:
     out = []
     for path in sorted((root / "memory" / "extracts" / day.isoformat()).glob("*.json")):
         try:
-            out.append(json.loads(path.read_text(encoding="utf-8")))
+            item = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, json.JSONDecodeError):
             continue
+        if isinstance(item, dict):
+            out.append(item)
     return out
 
 
@@ -4286,7 +4309,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return args.func(args)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, json.JSONDecodeError, zipfile.BadZipFile) as exc:
         emit({"ok": False, "error": str(exc)})
         return 1
 

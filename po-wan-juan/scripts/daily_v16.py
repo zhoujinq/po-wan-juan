@@ -402,9 +402,9 @@ def structure_violations(body: str) -> list[dict]:
     elif count > SUMMARY_LIMIT:
         out.append(_v("summary_too_long", f"今日摘要 {count} 字，超过 {SUMMARY_LIMIT} 字：只留结论。"))
     if SOURCE_REF_RE.search(summary) or re.search(r"\[\d{8}-\d{3}\]|第\s*\d+\s*条|来源", summary):
-        out.append(_v("summary_has_source", "今日摘要只写结论，不标来源（来源编号放在今日收获每条末尾）。"))
-    if re.search(r"https?://|www\.", summary, re.IGNORECASE) or re.search(r"[《》]", summary):
-        out.append(_v("summary_has_title_or_link", "今日摘要不放书名号标题和链接。"))
+        out.append(_v("summary_has_source", "今日摘要不标内部编号（来源编号放在今日收获每条末尾）。"))
+    if re.search(r"https?://|www\.", summary, re.IGNORECASE):
+        out.append(_v("summary_has_title_or_link", "今日摘要不放链接。"))
     if len(re.findall(r"行动[：:]", summary)) > 1:
         out.append(_v("too_many_actions", "v2.1.0 第一红线：不写「行动：」句，不替他布置动作；他自己写下的计划只转述成他的决定。"))
     items = gain_items(layers[LAYER_GAINS])
@@ -700,7 +700,7 @@ JUDGE_PROMPT_TEMPLATE = """# 破万卷日报独立评审（LLM-as-Judge）
 - generic：空话套话——换一个人、换一天也成立的句子（如「保持学习」「关注健康」「要有长期主义」）。
 - speculation：揣测他的情绪、动机、潜意识（如「你真正难受的也许是……」「你其实害怕……」），材料里他没说过的不算事实。
 - misattribution：归因与画像 facts 不符（例如把某种消耗归到画像明确说「不是原因」的事情上），或把引用当成他的原话。
-  **引用规则**：微信里破折号之前才是他自己写的；破折号之后是引用（文章、书摘、别人的话）。转发的文章/截图/独立摘抄也不能写成「你说的」「你小时候」。
+  **引用规则**：微信里破折号之前才是他自己写的；破折号之后是引用（文章、书摘、别人的话）。转发的文章/截图/独立摘抄也不能写成「你说的」「你小时候」。正文提及视频、文章或摘录时，直接点出具体标题（如《……》），不要用「有个视频」「另一段视频摘录」等泛称。标题应与原文一致；有标题却用泛称，标 generic。
 - unfaithful：与来源笔记或他的原话不符、夸大或编造（每条收获末尾〔编号〕指向下方来源笔记；摘要和收获里引用的他的话，到下方「他自己的原话」里核对，找得到就不是编造）。替他编行动、计划或情绪才算编造；有依据的推断不算。
 - banned：出现「小动作」「今天最值得带走的」这类禁用写法，或刻意造作的练习（如故意不买本来要买的东西）、把认知重构写成损失框架（「哪个都不亏」而不是「选哪个都会赚」）；「今日摘要」整段挤成一坨、没有分段；没有具体对象的空泛建议。
 - restatement（一票否决）：只描述、不判断的复述——把材料讲了什么、他记了什么原样报一遍，没回答「这对他意味着什么」，换一个人读同样的材料也写得出来。今日摘要第一句如果不是一句把外部材料和他自己的话串起来的判断，判 restatement；「外部材料一段、你自己的记录一段」的并列写法，整段每句都判 restatement。

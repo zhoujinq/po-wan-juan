@@ -111,7 +111,7 @@ class GoldStandardTests(unittest.TestCase):
         expected = {
             "counter-1-digest": {"digest_phrase", "v16_structure"},
             "counter-2-placeholder": {"placeholder", "banned_small_action"},
-            "counter-3-title-stuffed": {"title_marks", "count_phrase", "suggest_read", "skippable"},
+            "counter-3-title-stuffed": {"count_phrase", "suggest_read", "skippable"},
             "counter-4-generic-lecture": {"v16_structure"},
             "counter-5-v152-coach-errors": {"v16_structure", "banned_small_action", "banned_fixed_lead",
                                             "loss_frame", "forced_uplift", "contrived_action", "emotion_guess"},

@@ -106,9 +106,9 @@ class ForbiddenPhraseTests(unittest.TestCase):
             self.assertGreaterEqual(v["position"], 0)
         return result, raw
 
-    def test_title_marks_hit(self):
-        _, raw = self.assert_rule_hit("今天最值得带走的判断藏在《虚构标题甲》里。", "title_marks")
-        self.assertNotIn("虚构标题甲", raw)
+    def test_title_marks_allowed(self):
+        _, result, _ = self.validate("《虚构标题甲》里的判断值得记住。")
+        self.assertNotIn("title_marks", [v["rule"] for v in result["violations"]])
 
     def test_count_phrase_hit(self):
         self.assert_rule_hit("今日共 12 条新记录，但判断只有一个。", "count_phrase")

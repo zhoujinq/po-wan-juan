@@ -153,9 +153,16 @@ class StructureTests(unittest.TestCase):
         self.assertIn("coach_action_label", rules(res))
     def test_summary_rejects_sources_titles(self):
         for extra, rule in (("〔001〕", "summary_has_source"), ("（来源 001）", "summary_has_source"),
-                            ("《虚构》", "title_marks")):
+                            (" https://example.com", "summary_has_title_or_link")):
             body = v16_support.three_layer_body(["001"]).replace(v16_support.SUMMARY, v16_support.SUMMARY + extra)
             self.assertIn(rule, rules(self.check(body)[1]), rule)
+
+    def test_summary_allows_explicit_titles(self):
+        body = v16_support.three_layer_body(["001"]).replace(v16_support.SUMMARY, v16_support.SUMMARY + "《虚构》")
+        code, result = self.check(body)
+        self.assertEqual(code, 0, result)
+        self.assertNotIn("title_marks", rules(result))
+        self.assertNotIn("summary_has_title_or_link", rules(result))
 
     def test_counter_rules_each_trigger(self):
         cases = {

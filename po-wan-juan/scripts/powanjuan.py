@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v2.1.3：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
+"""破万卷 v2.1.4：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "2.1.3"
+VERSION = "2.1.4"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 450  # v2.0.1：极端上限硬门（>450 拦截）；偏好区间 350–400 字仅作软提示
 DAILY_HARD_MIN = 300  # v2.0.1：极端下限硬门（<300 拦截）
@@ -1188,8 +1188,6 @@ def command_ensure_empty_day(args: argparse.Namespace) -> int:
 # 新格式正文禁用语句：命中即不合格（exit 2）。violations 只给规则名/提示/字符序号，
 # 绝不回显匹配到的原文。旧格式（无「## 今日摘要」）不查禁用语句；非正文部分不检查。
 FORBIDDEN_BODY_RULES = (
-    ("title_marks", re.compile(r"[《》]"),
-     "正文不得出现文章/视频标题（书名号）；标题不放正文，也不再逐条列进非正文（明细在 memory/extracts/）。"),
     ("count_phrase", re.compile(r"共\s*(?:有\s*)?[0-9一二三四五六七八九十百两]+\s*(?:条|篇|个)|今日共|新记录"),
      "正文不堆数量统计（共N条/篇/个、今日共、新记录式计数）；数量统计放分隔线之后的非正文小节。"),
     ("suggest_read", re.compile(r"建议(?:只|先)?(?:精读|细读|略读|二选一|必读)|二选一"),
@@ -1355,11 +1353,12 @@ def writing_brief(root: Path | None = None, kind: str = "daily") -> dict:
         ]
     else:
         brief["rules"] = [
-            "①今日摘要 350–400 字左右，只写结论、不标来源；材料碰到他的主线时说清对他意味着什么；不写「行动：」句，不替他布置动作；他自己写下的计划只转述成他的决定",
+            "①今日摘要 350–400 字左右，只写结论、不标内部编号；材料碰到他的主线时说清对他意味着什么；不写「行动：」句，不替他布置动作；他自己写下的计划只转述成他的决定",
             "②今日收获 8–15 条、合计≤1000字：每条＝具体知识/判断/新信息＋一句「对你有什么用」＋末尾〔来源编号〕",
             "③分类档案不限长度：课题/点子/新信息/真知灼见/时政热点/技术突破六类，每条带〔编号〕；读过但不留的放「### 读过但不留」，每条一句理由",
             "④每条读到全文的条目都要在②或③出现（覆盖率 100%）；没读到的不引用、不编造",
             "⑤只写材料里有的事实和他自己说过的话；不揣测情绪动机；归因以画像 facts 为准",
+            "⑥正文提及视频、文章或摘录时，直接点出具体标题（如《……》），不要用「有个视频」「另一段视频摘录」等泛称。",
         ]
     return brief
 
@@ -1491,7 +1490,7 @@ def command_validate_daily(args: argparse.Namespace) -> int:
         layers = dv.parse_layers(body)
         front = layers[dv.LAYER_SUMMARY] + "\n" + layers.get(dv.LAYER_GAINS, "")
         for rule, pattern, hint in FORBIDDEN_BODY_RULES:
-            target = body if rule == "placeholder" else (layers[dv.LAYER_SUMMARY] if rule == "title_marks" else front)
+            target = body if rule == "placeholder" else front
             match = pattern.search(target)
             if match:
                 violations.append({"rule": rule, "hint": hint, "position": match.start()})

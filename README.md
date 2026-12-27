@@ -2,20 +2,20 @@
 
 **定位一句话：个人认知教练，不是新闻摘要。** 一个可安装的个人阅读分身 Skill：每天把你投喂的微信聊天导出 zip 消化掉——**先去重（批内＋跨天）→ 按载体分给 5–10 个并行子 Agent 做轻量抽取（正文/字幕/OCR）→ 合并一步按「个人认知教练」写法写出不超过 400 字的日摘（判断与长进，不是标题清单）**，一天约 100 条在 30–60 分钟内完成。完整抽取与消化知识进 Agent 记忆，原始投喂与证据落盘本地档案。每周另给约 1000 字周总结（这一周认知上的变化），并推荐一篇值得你亲自读的文章。面向你的输出只有日摘和周总结。
 
-**公开演示 v2.1.3**：https://zhoujinq.github.io/po-wan-juan/  
+**公开演示 v2.1.4**：https://zhoujinq.github.io/po-wan-juan/  
 **Skill 目录**：[`po-wan-juan/`](po-wan-juan/) · **安装与启动**：[`docs/安装与启动.md`](docs/安装与启动.md)
 
 > 公开网站只是介绍与虚构演示，不处理真实记录。你的聊天、档案、评测集和知识库只保存在仓库之外的本地数据目录，不应上传到这个仓库。预览页为 v1.3.0 的每日循环形态（完整执行卡、≤400 字日摘、每周亲读、健壮流水线与自检）。
 
 > **v1.4.0**：图片自动下载＋看图硬门槛（`pending-views` / `record-view`）；验证墙、App 内页、重复单列不算未读；网页并行抓取。详见 [CHANGELOG](CHANGELOG.md)。
 
-## v2.1.3 跨 Agent 快速上手（Grok Bot / 豆包工作 / Workbuddy / 任何 Agent）
+## v2.1.4 跨 Agent 快速上手（Grok Bot / 豆包工作 / Workbuddy / 任何 Agent）
 
 不管在哪个 Agent 里用，**你每天做的事都一样**：附上当天的微信聊天导出 zip，或把 22:00 弹窗复制的完整「今日执行卡」贴进新对话。不必记住长交接词。人的触发口令仍可以是「破万卷：这是今天的聊天记录」。Agent 会写日报、按同一个标准硬性验收、存档并做消息级去重，最后弹一次系统窗「破万卷·今日结果」。格式和质量不因 Agent 不同而变。
 
 | Agent | 怎么接 |
 |---|---|
-| **Grok Bot** | 把发布页的 `po-wan-juan-skill-v2.1.3.zip` 发给它，说“装成我的破万卷 skill，数据目录用 <你的目录>”。详见 [`adapters/grok-bot.md`](po-wan-juan/adapters/grok-bot.md) |
+| **Grok Bot** | 把发布页的 `po-wan-juan-skill-v2.1.4.zip` 发给它，说“装成我的破万卷 skill，数据目录用 <你的目录>”。详见 [`adapters/grok-bot.md`](po-wan-juan/adapters/grok-bot.md) |
 | **豆包工作 CLI** | 每天把 22:00 弹窗复制的完整执行卡贴进去（或运行 `print-daily-prompt` 生成）。详见 [`adapters/doubao-work.md`](po-wan-juan/adapters/doubao-work.md) |
 | **Workbuddy** | 把 [`adapters/generic-agent.md`](po-wan-juan/adapters/generic-agent.md) 的提示词放进自定义指令，见 [`adapters/workbuddy.md`](po-wan-juan/adapters/workbuddy.md) |
 | **其他 Agent** | 同上，用 `generic-agent.md`（需要能读文件、跑 Python 3.10+） |
@@ -94,7 +94,7 @@ python po-wan-juan/scripts/powanjuan.py stop-daily --root "<数据目录>"
 - `doctor`：依赖与登录态自检；`--skip-browser` 跳过浏览器检测。
 - `migrate-config`：旧数据目录升级到 v1.0.0 时补齐配置字段（含第3轮 `archive_dir`）与本地画像空白模板 `profile/coach-profile.json`（第6轮），不覆盖已有值/文件。
 - `archive-zip` / `archive-backfill` / `archive-index`（第3轮）：单个 zip 只存档不拆条／按文件名时间升序批量补录（`--source` 只读，`--report` 报告只含计数/文件名/时间范围/哈希前缀）／重建存档索引。存档目录解析：`--archive-dir` ＞ `config.archive_dir`（`""`=禁用）＞ 每用户默认文件 `%LOCALAPPDATA%\PoWanJuan\archive-dir.txt`。
-- `validate-daily`：校验日报正文≤400字＋新格式禁用语句（第6轮）。新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准（>400 报错、空白报错，非正文不计字数）；正文命中书名号标题/计数/建议精读类/可略过类/【待撰写】占位即不合格（退出码 2，`violations` 只给规则名/提示/字符序号，不回显原文）；旧格式（无该标题）兼容旧规则（第一个独立 `---` 前全部非空白字符，含标题），不查禁用语句。
+- `validate-daily`：校验日报正文≤400字＋新格式禁用语句（第6轮）。新格式以「`## 今日摘要` 与第一条 `---` 之间的正文」为准（>400 报错、空白报错，非正文不计字数）；正文命中计数/建议精读类/可略过类/【待撰写】占位即不合格（退出码 2，`violations` 只给规则名/提示/字符序号，不回显原文）；旧格式（无该标题）兼容旧规则（第一个独立 `---` 前全部非空白字符，含标题），不查禁用语句。
 - `coach-profile`（第6轮）：只报告本地画像 `profile/coach-profile.json` 的路径、是否已填写、缺哪些字段；不打印内容。画像只放本地数据目录，绝不进公开仓库。
 - `week`：ISO 周标签与边界；输出附 `writing_brief`（第6轮周报写法规则要点＋画像文件路径，不含画像内容）。
 - `daily-summary`（第5轮起）：写 `state/summary-<date>.json` 结果摘要——脚本耗时、可选 `--agent-seconds` 端到端耗时、本次新消息时间范围（全重复为 null）、新增/重复计数、文章/图文/视频/随笔/贴图计数、日报与存档路径、`body_status`（第6轮：正文占位/缺失/空白为 placeholder，已撰写为 final）；只统计 message_time 落在新范围内的条目，遗留计入 `excluded_stale`。配合 `scripts/show-result.ps1` 弹「破万卷·今日结果」三选项窗（默认查看今日日报；打开所在文件夹并复制路径；今天先不看；不自动关闭；占位时加一行「正文待 Agent 撰写」；`-PrintMessage` 只打印不弹窗）；`run-daily --notify` 自动完成（默认关闭）。

@@ -334,12 +334,16 @@ DAILY_LOOP_DEFAULTS = {
 
 
 def _decode_text_bytes(raw: bytes) -> str:
+    # 与 Path.read_text 一致，保留原有换行和内容去重哈希。
     for enc in ("utf-8-sig", "gb18030"):
         try:
-            return raw.decode(enc)
+            text = raw.decode(enc)
+            break
         except UnicodeDecodeError:
             continue
-    return raw.decode("utf-8", errors="replace")
+    else:
+        text = raw.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def load_config(root: Path) -> dict:

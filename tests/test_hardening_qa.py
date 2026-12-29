@@ -167,6 +167,31 @@ class PowanjuanHardeningTests(unittest.TestCase):
             self.assertGreaterEqual(out["item_count"], 1)
 
 
+class WindowsNewlineCompatibilityTests(unittest.TestCase):
+    def test_decoded_text_preserves_previous_universal_newlines(self):
+        for enc in ("utf-8", "utf-8-sig", "gb18030"):
+            raw = "第一行\r\n第二行\r第三行\n".encode(enc)
+            self.assertEqual(powanjuan._decode_text_bytes(raw), "第一行\n第二行\n第三行\n")
+
+    def test_crlf_zip_deduplicates_against_previously_ingested_text(self):
+        chat_text = "·测试用户\n2026年12月26日 10:00\n测试 Windows 换行。\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            subprocess.run([sys.executable, str(SCRIPTS / "powanjuan.py"), "init", "--root", str(root)],
+                           check=True, capture_output=True)
+            powanjuan.append_raw_record(root, date(2026, 12, 26), chat_text, "previous")
+            zpath = Path(tmp) / "聊天记录_20261226.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("微信聊天记录.txt", chat_text.replace("\n", "\r\n").encode("utf-8"))
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "powanjuan.py"), "ingest-zip", "--root", str(root),
+                 "--zip", str(zpath), "--date", "2026-12-26", "--no-archive"],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            log = [json.loads(line) for line in (root / "state" / "ingest-log.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len([x for x in log if x.get("kind") == "text"]), 1)
+
+
 class ChatArchiveAndAuditHardeningTests(unittest.TestCase):
     def test_chat_archive_jsonl_handles_bom_non_dict_and_bad_n(self):
         with tempfile.TemporaryDirectory() as tmp:

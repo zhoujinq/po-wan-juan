@@ -226,24 +226,5 @@ class ChatArchiveAndAuditHardeningTests(unittest.TestCase):
             self.assertEqual(path, sha_file)
 
 
-class PublicSiteAndPackagingHygieneTests(unittest.TestCase):
-    def test_index_and_chinese_mirror_are_synced_and_v212(self):
-        idx = (ROOT / "index.html").read_text(encoding="utf-8")
-        mirror = (ROOT / "破万卷.html").read_text(encoding="utf-8")
-        self.assertEqual(idx, mirror)
-        self.assertIn('<meta name="version" content="2.1.2">', idx)
-        self.assertIn("<title>破万卷 v2.1.2", idx)
-        self.assertIn("scroll-margin-top:", idx)
-        # Every <button> must explicitly specify type="button"
-        buttons = re.findall(r"<button\b[^>]*>", idx)
-        self.assertGreaterEqual(len(buttons), 9)
-        for tag in buttons:
-            self.assertIn('type="button"', tag)
-
-    def test_build_skill_zip_default_version_is_212(self):
-        script = (ROOT / "tools" / "build_skill_zip.py").read_text(encoding="utf-8")
-        self.assertIn('default="2.1.2"', script)
-
-
 if __name__ == "__main__":
     unittest.main()

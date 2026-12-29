@@ -2,7 +2,7 @@
 """把 po-wan-juan/ 技能目录打包为可安装 zip，并输出 SHA-256。只依赖标准库。
 
 用法：
-    python tools/build_skill_zip.py --version 0.2.0 --out <输出目录>
+    python tools/build_skill_zip.py --version 2.1.4 --out <输出目录>
 
 默认输出到仓库内 dist/（已被 gitignore）。打包内容不含 __pycache__ 与个人数据。
 """
@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import hashlib
 import zipfile
 from pathlib import Path
@@ -37,12 +38,21 @@ def build(version: str, out_dir: Path) -> tuple[Path, str]:
     return target, digest
 
 
+def current_version() -> str:
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8-sig")
+    match = re.search(r"^# 破万卷（v(\d+\.\d+\.\d+)）\s*$", text, re.MULTILINE)
+    if not match:
+        raise ValueError("无法从 po-wan-juan/SKILL.md 标题读取当前版本")
+    return match.group(1)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="打包破万卷 Skill 安装 zip")
-    parser.add_argument("--version", default="2.1.2")
+    parser.add_argument("--version", default=None, help="默认读取 po-wan-juan/SKILL.md 中的版本")
     parser.add_argument("--out", default=str(REPO / "dist"))
     args = parser.parse_args()
-    target, digest = build(args.version, Path(args.out).expanduser().resolve())
+    version = args.version if args.version is not None else current_version()
+    target, digest = build(version, Path(args.out).expanduser().resolve())
     print(f"ok: {target}")
     print(f"sha256: {digest}")
     return 0

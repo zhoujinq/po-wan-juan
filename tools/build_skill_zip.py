@@ -23,7 +23,12 @@ def build(version: str, out_dir: Path) -> tuple[Path, str]:
     target = out_dir / f"po-wan-juan-skill-v{version}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
         for file in sorted(SKILL.rglob("*")):
-            if file.is_file() and "__pycache__" not in file.parts:
+            if (
+                file.is_file()
+                and "__pycache__" not in file.parts
+                and file.suffix.lower() not in {".pyc", ".pyo"}
+                and file.name not in {".DS_Store", "Thumbs.db"}
+            ):
                 zf.write(file, Path("po-wan-juan") / file.relative_to(SKILL))
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     (out_dir / f"{target.name}.sha256").write_text(
@@ -34,7 +39,7 @@ def build(version: str, out_dir: Path) -> tuple[Path, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="打包破万卷 Skill 安装 zip")
-    parser.add_argument("--version", default="1.5.2")
+    parser.add_argument("--version", default="2.1.2")
     parser.add_argument("--out", default=str(REPO / "dist"))
     args = parser.parse_args()
     target, digest = build(args.version, Path(args.out).expanduser().resolve())

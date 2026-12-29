@@ -16,7 +16,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -115,10 +115,13 @@ def extract_picture_page_images(html: str) -> list[str]:
     start = html.find("picture_page_info_list")
     if start < 0:
         return []
+    bracket = html.find("[", start)
+    if bracket < 0:
+        return []
     depth = 0
     end = start
     opened = False
-    for index in range(html.find("[", start), min(len(html), start + 400000)):
+    for index in range(bracket, min(len(html), start + 400000)):
         char = html[index]
         if char == "[":
             depth += 1
@@ -179,18 +182,38 @@ def parse_article_html(html: str, base_url: str = "") -> dict:
             "picture_page": picture_page, "page_status": page_status(html)}
 
 
+MAX_HTML_BYTES = 20 * 1024 * 1024
+MAX_IMAGE_BYTES = 25 * 1024 * 1024
+
+
+def _validate_http_url(url: str) -> None:
+    scheme = urlparse(str(url or "").strip()).scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"仅支持 http/https 链接，拒绝非法协议：{scheme or '空'}")
+
+
 def fetch_html(url: str, timeout: int = 30) -> str:
+    _validate_http_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        raw = response.read()
+        raw = response.read(MAX_HTML_BYTES + 1)
+        if len(raw) > MAX_HTML_BYTES:
+            raise ValueError(f"网页体积超过上限（{MAX_HTML_BYTES // (1024 * 1024)} MB）")
         charset = response.headers.get_content_charset() or "utf-8"
-    return raw.decode(charset, errors="replace")
+    try:
+        return raw.decode(charset, errors="replace")
+    except LookupError:
+        return raw.decode("utf-8", errors="replace")
 
 
 def download_image(url: str, referer: str, timeout: int = 30) -> bytes:
+    _validate_http_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Referer": referer})
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+        raw = response.read(MAX_IMAGE_BYTES + 1)
+        if len(raw) > MAX_IMAGE_BYTES:
+            raise ValueError(f"图片体积超过上限（{MAX_IMAGE_BYTES // (1024 * 1024)} MB）")
+        return raw
 
 
 MIN_IMAGE_BYTES = 1500  # 更小的多是分隔线/表情/1px 占位，不算内容图
@@ -225,7 +248,7 @@ def download_images(urls: list[str], out_dir: Path, referer: str, max_images: in
             url = "https:" + url
         if url.startswith("http://mmbiz.qpic.cn"):
             url = "https://" + url[len("http://"):]
-        if url.startswith("http"):
+        if url.startswith(("http://", "https://")):
             targets.append(url)
     targets = list(dict.fromkeys(targets))
     truncated = max(0, len(targets) - max_images)

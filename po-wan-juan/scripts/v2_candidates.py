@@ -143,13 +143,15 @@ def load_judge_record(root: Path, day: date, sha: str) -> tuple[dict | None, Pat
     sha_path = judge_sha_file(root, day, sha)
     if sha_path.is_file():
         try:
-            return json.loads(sha_path.read_text(encoding="utf-8-sig")), sha_path
+            parsed = json.loads(sha_path.read_text(encoding="utf-8-sig"))
+            return (parsed if isinstance(parsed, dict) else None), sha_path
         except (OSError, ValueError):
             return None, sha_path
     legacy = legacy_judge_file(root, day)
     if legacy.is_file():
         try:
-            return json.loads(legacy.read_text(encoding="utf-8-sig")), legacy
+            parsed = json.loads(legacy.read_text(encoding="utf-8-sig"))
+            return (parsed if isinstance(parsed, dict) else None), legacy
         except (OSError, ValueError):
             return None, legacy
     return None, None
@@ -213,7 +215,7 @@ def load_judge_history(root: Path, day: date) -> list[dict]:
     if not history_path.is_file():
         return []
     out: list[dict] = []
-    for line in history_path.read_text(encoding="utf-8-sig").splitlines():
+    for line in history_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue

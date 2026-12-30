@@ -143,6 +143,54 @@ class WeeklySundayTests(unittest.TestCase):
         self.assertEqual(sunday["weekly"]["gratitude_missing"], ["2026-12-30", "2027-01-02", "2027-01-03"])
         self.assertIn("validate-weekly", sunday["weekly"]["next"])
 
+    # ---- 日期识别 ----
+    def _scan_lines(self, day, lines):
+        import importlib.util
+        from datetime import date
+        spec = importlib.util.spec_from_file_location("pwj_weekly_date_test", SKILL / "scripts" / "weekly_summary.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        source = self.tmp / "日期识别-虚构.txt"
+        source.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return mod, mod.scan_gratitude(date.fromisoformat(day), None, [str(source)])
+
+    def test_numbered_lists_are_not_mistaken_for_dates(self):
+        cases = [
+            ("2027-01-03", "1. 3点虚构内容"),
+            ("2027-01-03", "1. 2天虚构内容"),
+            ("2026-02-15", "2. 10分钟虚构运动"),
+            ("2027-01-03", "1 .3点虚构内容"),
+            ("2027-01-02", "1- 2天虚构内容"),
+            ("2027-01-02", "1 /2天虚构内容"),
+        ]
+        for day, line in cases:
+            with self.subTest(line=line):
+                mod, info = self._scan_lines(day, [line])
+                self.assertIsNone(mod.DATE_HEAD_RE.match(line))
+                self.assertEqual(info["collected"], [])
+        mod, info = self._scan_lines("2027-01-03", ["1.1", "1.100", "1月100日", "2027-01-021"])
+        self.assertIsNone(mod.DATE_HEAD_RE.match("1.100"))
+        self.assertIsNone(mod.DATE_HEAD_RE.match("1月100日"))
+        self.assertIsNone(mod.DATE_HEAD_RE.match("2027-01-021"))
+        self.assertEqual(info["collected"], ["2027-01-01"])
+
+    def test_valid_date_formats_are_still_recognized(self):
+        cases = [
+            ("2026-12-27", "12月22日", "2026-12-22"),
+            ("2026-12-13", "12-9", "2026-12-09"),
+            ("2026-10-25", "10.23", "2026-10-23"),
+            ("2027-01-03", "2026-12-28", "2026-12-28"),
+            ("2027-01-03", "2026/12/28", "2026-12-28"),
+            ("2026-12-27", "12月 22日", "2026-12-22"),
+            ("2026-12-27", "12 月 22 日", "2026-12-22"),
+            ("2027-01-03", "2026 年 12 月 28 日", "2026-12-28"),
+            ("2027-01-03", "- 12/28 虚构记录", "2026-12-28"),
+        ]
+        for day, line, expected in cases:
+            with self.subTest(line=line):
+                _, info = self._scan_lines(day, [line])
+                self.assertEqual(info["collected"], [expected])
+
     # ---- 文档入口 ----
     def test_docs_connect_sunday_flow(self):
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")

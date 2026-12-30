@@ -191,10 +191,16 @@ function Get-SundayWeeklyBlock {
         try {
             $argsList = @($script, 'scan', '--card', '--date', $day)
             if ($DataRoot) { $argsList += @('--root', $PSCmdlet.GetUnresolvedProviderPathFromPSPath($DataRoot)) }
-            $prev = [Console]::OutputEncoding
-            [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+            # 计划任务可能没有控制台句柄；编码设置失败不能阻止扫描本机三记好。
+            $prev = $null
+            try { $prev = [Console]::OutputEncoding } catch { }
+            try { [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false } catch { }
             $env:PYTHONIOENCODING = 'utf-8'
-            try { $out = & $python @argsList 2>$null } finally { [Console]::OutputEncoding = $prev }
+            try { $out = & $python @argsList 2>$null } finally {
+                if ($null -ne $prev) {
+                    try { [Console]::OutputEncoding = $prev } catch { }
+                }
+            }
             if ($LASTEXITCODE -eq 0 -and $out) { return (($out -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine) }
         }
         catch { }

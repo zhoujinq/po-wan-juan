@@ -2,7 +2,7 @@
 """把 po-wan-juan/ 技能目录打包为可安装 zip，并输出 SHA-256。只依赖标准库。
 
 用法：
-    python tools/build_skill_zip.py --version 2.1.4 --out <输出目录>
+    python tools/build_skill_zip.py --version 2.2.0 --out <输出目录>
 
 默认输出到仓库内 dist/（已被 gitignore）。打包内容不含 __pycache__ 与个人数据。
 """

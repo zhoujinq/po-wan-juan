@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""破万卷 v2.1.4：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
+"""破万卷 v2.2.0：无第三方依赖的本地初始化、归档、去重、每日流水线、空日占位、自检、执行卡、候选稿升级与输出校验工具。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None
 
-VERSION = "2.1.4"
+VERSION = "2.2.0"
 SCHEMA_VERSION = 1
 DAILY_LIMIT = 450  # v2.0.1：极端上限硬门（>450 拦截）；偏好区间 350–400 字仅作软提示
 DAILY_HARD_MIN = 300  # v2.0.1：极端下限硬门（<300 拦截）
@@ -177,9 +177,41 @@ def render_daily_run_card(
 
     filled_values = [value for value in (filled_skill, filled_root)
                      if value and not value.startswith("<")]
-    if filled_values and all("/" in value and "\\" not in value for value in filled_values):
+    slash_paths = bool(filled_values) and all("/" in value and "\\" not in value for value in filled_values)
+    if slash_paths:
         text = text.replace("\\", "/")
+    # v2.2.0：周日执行卡末尾追加周总结段（先查本机已有三记好，只列日期）；平日执行卡不变。
+    if day_obj.weekday() == 6:
+        weekly = load_sibling("weekly_summary")
+        root_for_scan = Path(data_root).expanduser().resolve() if data_root else None
+        block = weekly.sunday_card_block(weekly.scan_gratitude(day_obj, root_for_scan))
+        if slash_paths:
+            block = block.replace("\\", "/")
+        text = text.rstrip() + "\n" + block
     return text.strip() + "\n"
+
+
+def command_weekly_status(args: argparse.Namespace) -> int:
+    root = root_path(args.root) if args.root else None
+    day = parse_day(args.date, root)
+    emit(load_sibling("weekly_summary").scan_gratitude(day, root, args.source))
+    return 0
+
+
+def command_validate_weekly(args: argparse.Namespace) -> int:
+    root = root_path(args.root) if args.root else None
+    day = parse_day(args.date, root)
+    weekly = load_sibling("weekly_summary")
+    if args.file:
+        path = Path(args.file).expanduser().resolve()
+    elif root:
+        path = root / "weekly" / f"{weekly.iso_label(day)}.md"
+    else:
+        emit({"ok": False, "error": "请提供 --file 或 --root"})
+        return 2
+    result = weekly.validate_weekly(path, day)
+    emit(result)
+    return 0 if result["ok"] else 2
 
 
 def command_print_daily_prompt(args: argparse.Namespace) -> int:
@@ -3349,6 +3381,7 @@ def command_finish_daily(args: argparse.Namespace) -> int:
             "daily": str(daily_file),
             "message": EMPTY_DAY_MARK,
             "deliver": "空日占位已就位：对话里只告知日期与路径，不贴日报原文。",
+            **weekly_after_daily(root, day),
         })
         return 0
     code, validation = call_captured(
@@ -3409,8 +3442,28 @@ def command_finish_daily(args: argparse.Namespace) -> int:
           "elapsed_seconds": resolved_elapsed,
           "elapsed_human": elapsed_human,
           "summary_path": summary["summary_path"], "popup": popup,
-          "deliver": "对话里只简短告知完成情况和日报路径，不贴「今日摘要」「今日收获」原文（他自己打开 MD 看）；popup.method=stdout 时把 popup.message 一并贴出。"})
+          "deliver": "对话里只简短告知完成情况和日报路径，不贴「今日摘要」「今日收获」原文（他自己打开 MD 看）；popup.method=stdout 时把 popup.message 一并贴出。",
+          **weekly_after_daily(root, day)})
     return 0
+
+
+def weekly_after_daily(root: Path, day: date) -> dict:
+    """v2.2.0：平日交付日报后结束；周日交付日报后继续写当周周总结。"""
+    if day.weekday() != 6:
+        return {"after_daily": "end"}
+    weekly = load_sibling("weekly_summary")
+    scan = weekly.scan_gratitude(day, root)
+    return {
+        "after_daily": "weekly-summary",
+        "weekly": {
+            "label": scan["label"],
+            "weekly_path": scan["weekly_path"],
+            "gratitude_collected": scan["collected"],
+            "gratitude_missing": scan["missing"],
+            "next": (f"周日：日报已交付，继续写周总结 {scan['weekly_path']}（SKILL.md「每周亲读 / 周日周总结」），"
+                     f"写完运行 python scripts/powanjuan.py validate-weekly --root {root} --date {day.isoformat()}"),
+        },
+    }
 
 
 # ---- v1.6.0：两阶段流水线（逐篇笔记 → 三层撰写）＋独立评审 ----
@@ -4244,6 +4297,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help="未指定 --zip 时自动在 WeChatBridge 收件箱找当天最新导出（默认开启；--no-auto-zip 关闭）")
     prompt.add_argument("--json", dest="as_json", action="store_true", help="以 JSON 输出（含 text 字段）")
     prompt.set_defaults(func=command_print_daily_prompt)
+
+    gscan = sub.add_parser("weekly-status", help="v2.2.0 扫描本周本机已有的三记好（三激好），只输出日期与来源文件名")
+    gscan.add_argument("--root", help="数据目录；默认查找其上级目录的三激好留档等位置")
+    gscan.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    gscan.add_argument("--source", action="append", help="追加三记好留档文件或目录，可重复")
+    gscan.set_defaults(func=command_weekly_status)
+
+    wval = sub.add_parser("validate-weekly", help="v2.2.0 校验周总结：含按日期的「本周三记好」与带原始链接的推荐文章")
+    wval.add_argument("--root", help="数据目录；省略 --file 时校验 weekly/<ISO周>.md")
+    wval.add_argument("--date", help="YYYY-MM-DD，默认按配置时区取当天")
+    wval.add_argument("--file", help="周总结文件路径")
+    wval.set_defaults(func=command_validate_weekly)
 
     coach = sub.add_parser("coach-profile", help="只报告本地画像 profile/coach-profile.json 的路径与填写状态（不打印内容）")
     coach.add_argument("--root", required=True)

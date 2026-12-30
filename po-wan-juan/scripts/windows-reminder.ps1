@@ -1,4 +1,4 @@
-﻿# 破万卷 v2.1.4 · 每日 22:00 投喂提醒（当前用户，无需管理员）
+﻿# 破万卷 v2.2.0 · 每日投喂提醒（当前用户，无需管理员；周日同一张执行卡合并索取周总结材料）
 # 安装/更新会把本脚本与执行卡模板复制到数据目录 runtime\，计划任务指向该副本。
 # 点确定后复制到剪贴板的是完整「今日执行卡」（不是两行短句），可供没有前后文的新对话使用。
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
@@ -23,7 +23,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $TaskName = '破万卷-每日投喂提醒'
-$ScriptVersion = '2.1.4'
+$ScriptVersion = '2.2.0'
 $PlaceholderSkill = '<SKILL目录>'
 $PlaceholderRoot = '<数据目录>'
 $PlaceholderZip = '<请附上今天的微信聊天导出 zip>'
@@ -151,6 +151,62 @@ function Should-AutoFindZip {
     return $false
 }
 
+function Test-SundayDate([string]$day) {
+    try {
+        $d = [datetime]::ParseExact($day, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+        return ($d.DayOfWeek -eq [DayOfWeek]::Sunday)
+    }
+    catch { return $false }
+}
+
+function Find-PythonCommand {
+    foreach ($name in 'python', 'python3', 'py') {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
+    }
+    return $null
+}
+
+function Find-WeeklySummaryScript {
+    $candidates = @()
+    $resolvedSkill = Resolve-SkillDirectory
+    if ($resolvedSkill) { $candidates += (Join-Path (Join-Path $resolvedSkill 'scripts') 'weekly_summary.py') }
+    $scriptDir = Split-Path -Parent $PSCommandPath
+    $candidates += (Join-Path $scriptDir 'weekly_summary.py')
+    $candidates += (Join-Path $scriptDir 'scripts\weekly_summary.py')
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path -LiteralPath $path)) { return $path }
+    }
+    return $null
+}
+
+function Get-SundayWeeklyBlock {
+    # v2.2.0：周日先扫描本机已有的三记好（三激好），再在同一张执行卡里合并索取聊天记录与缺失日期的三记好。
+    # 扫描只返回日期，不返回三记好正文。
+    $day = Get-TodayDateString
+    if (-not (Test-SundayDate $day)) { return '' }
+    $python = Find-PythonCommand
+    $script = Find-WeeklySummaryScript
+    if ($python -and $script) {
+        try {
+            $argsList = @($script, 'scan', '--card', '--date', $day)
+            if ($DataRoot) { $argsList += @('--root', $PSCmdlet.GetUnresolvedProviderPathFromPSPath($DataRoot)) }
+            $prev = [Console]::OutputEncoding
+            [Console]::OutputEncoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+            $env:PYTHONIOENCODING = 'utf-8'
+            try { $out = & $python @argsList 2>$null } finally { [Console]::OutputEncoding = $prev }
+            if ($LASTEXITCODE -eq 0 -and $out) { return (($out -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine) }
+        }
+        catch { }
+    }
+    $d = [datetime]::ParseExact($day, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    $sat = $d.AddDays(-1)
+    return ([Environment]::NewLine + '周日周总结：今天是周日。' + [Environment]::NewLine +
+        ('1. 聊天记录：请附上 {0}月{1}日（周六）22:00 后到今天 22:00 前的微信聊天记录导出 zip。' -f $sat.Month, $sat.Day) + [Environment]::NewLine +
+        '2. 本周三记好（三激好）：请提供这一周每天记录的三记好；已经给过或本机已留档的不用重复提供（每天记 1 件也算）。' + [Environment]::NewLine +
+        '3. 今天的日报 finish-daily 交付后不要结束，继续按 SKILL.md「每周亲读 / 周日周总结」写当周周总结：约 1000 字本周认知变化，加「本周三记好」按日期收录，再推荐一篇带原始链接的文章亲自读。' + [Environment]::NewLine)
+}
+
 function Get-DailyRunCard {
     $template = Get-TemplateText
     $day = Get-TodayDateString
@@ -168,6 +224,8 @@ function Get-DailyRunCard {
     # -Zip / -AutoZip 只为兼容旧调用保留，不再写进执行卡。
     # v1.7.1：执行卡标题版本从 $ScriptVersion 渲染，发版时不会再停在旧版。
     $card = $template.Replace('{{SKILL_DIR}}', $skillValue).Replace('{{DATA_ROOT}}', $rootValue).Replace('{{DATE}}', $day).Replace('{{VERSION}}', $ScriptVersion)
+    $sunday = Get-SundayWeeklyBlock
+    if ($sunday) { return ($card.TrimEnd() + "`n" + $sunday) }
     return ($card.TrimEnd() + "`n")
 }
 
@@ -184,6 +242,9 @@ function Test-EdgeDebugPort([int]$p) {
 
 function Get-ReminderPrefix([bool]$portAvailable) {
     $prefix = "点确定后，把下面这份完整执行卡复制到剪贴板。先把今天微信导出 zip 的完整路径发给 Agent，再粘贴这份执行卡（即使是没有前后文的新对话）。想让 Agent 解析视频，就在消息里说「解析视频」。没有新内容可点取消。"
+    if (Test-SundayDate (Get-TodayDateString)) {
+        $prefix += "`n`n【周日】今天还要做本周周总结：请一并附上周六 22:00 后到今天 22:00 前的微信聊天记录，以及本周每天的三记好（三激好）；执行卡里已列出本机已有的日期，已有的不用重复提供。"
+    }
     if (-not $portAvailable) {
         $prefix += "`n`n【B站字幕降级】今天 B站 CC 因 Edge 未开调试端口而降级（AI字幕→本地ASR→无字幕）。开启方法：先在 edge://settings/system 关掉「启动增强」和「关闭 Edge 后继续运行后台扩展和应用」，再双击 po-wan-juan\scripts\edge-debug-helper.cmd 并输入 Y（会重启 Edge，标签可恢复）；其余流程照常。"
     }
@@ -449,6 +510,19 @@ if ($PSCmdlet.ShouldProcess($TaskName, "创建或更新每天 $Time 的当前用
     }
     if ($templateSource) {
         Copy-Item -LiteralPath $templateSource -Destination $runtimeTemplate -Force
+    }
+    # v2.2.0：runtime 副本旁放一份 weekly_summary.py，周日扫描本机三记好时不依赖 Skill 目录。
+    $weeklySource = $null
+    if ($installSkill) {
+        $candidate = Join-Path (Join-Path $installSkill 'scripts') 'weekly_summary.py'
+        if (Test-Path -LiteralPath $candidate) { $weeklySource = $candidate }
+    }
+    if (-not $weeklySource) {
+        $sibling = Join-Path (Split-Path -Parent $PSCommandPath) 'weekly_summary.py'
+        if ((Test-Path -LiteralPath $sibling) -and ((Resolve-Path -LiteralPath $sibling).Path -ne (Join-Path $runtimeDir 'weekly_summary.py'))) { $weeklySource = $sibling }
+    }
+    if ($weeklySource) {
+        Copy-Item -LiteralPath $weeklySource -Destination (Join-Path $runtimeDir 'weekly_summary.py') -Force
     }
 
     $context = @{
